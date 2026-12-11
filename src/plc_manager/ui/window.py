@@ -36,6 +36,7 @@ from .. import __version__
 from ..demo import seed
 from ..service import Service
 from ..worker import recover
+from .batch_devices import BatchDeviceDialog
 from .dialogs import DeviceDialog, PlanDialog, ReasonDialog, VersionDialog
 from .theme import STYLE
 
@@ -249,6 +250,7 @@ class MainWindow(QMainWindow):
         actions = QHBoxLayout()
         for text, slot in (
             ("添加设备", self.add_device),
+            ("按 IP 批量添加", self.add_devices_by_ip),
             ("编辑", self.edit_device),
             ("删除", self.delete_devices),
             ("导入 Excel", self.import_devices),
@@ -671,17 +673,23 @@ class MainWindow(QMainWindow):
         return self.store.one("SELECT * FROM devices WHERE id=?", (ids[0],))
 
     def add_device(self):
-        dialog = DeviceDialog(parent=self)
+        dialog = DeviceDialog(parent=self, on_save=self.service.save_device)
         if dialog.exec() == QDialog.DialogCode.Accepted:
-            self.guarded(lambda: self.service.save_device(dialog.values()))
             self.refresh_devices()
+
+    def add_devices_by_ip(self):
+        dialog = BatchDeviceDialog(self.service, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.refresh_devices()
+            self.statusBar().showMessage(f"已按 IP 添加 {len(dialog.added_ids)} 台设备；初始状态为未查询")
 
     def edit_device(self, *_):
         device = self.guarded(self.one_device)
         if device:
-            dialog = DeviceDialog(device, self)
+            dialog = DeviceDialog(
+                device, self, on_save=lambda values: self.service.save_device(values, device["id"])
+            )
             if dialog.exec() == QDialog.DialogCode.Accepted:
-                self.guarded(lambda: self.service.save_device(dialog.values(), device["id"]))
                 self.refresh_devices()
 
     def delete_devices(self):

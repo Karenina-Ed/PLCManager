@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QApplication
 from plc_manager.demo import seed
 from plc_manager.service import Service
 from plc_manager.storage import Store
+from plc_manager.ui.batch_devices import BatchDeviceDialog
 from plc_manager.ui.window import MainWindow
 from plc_manager.worker import query_devices, run_batch
 
@@ -47,6 +48,23 @@ def main():
         app.processEvents()
         window.grab().save(str(args.output / (name + ".png")))
     window.timer.stop()
+    dialog = BatchDeviceDialog(Service(store), window)
+    dialog.start_ip.setText("192.168.1.101")
+    dialog.end_ip.setText("192.168.1.220")
+    dialog.start_number.setValue(121)
+    dialog.preview()
+    dialog.show()
+    app.processEvents()
+    dialog.grab().save(str(args.output / "batch-add-devices.png"))
+    dialog.model.showPopup()
+    app.processEvents()
+    dialog.model.view().window().grab().save(str(args.output / "combo-popup.png"))
+    dialog.model.grab().save(str(args.output / "combo-expanded.png"))
+    dialog.model.hidePopup()
+    dialog.model.setEnabled(False)
+    app.processEvents()
+    dialog.model.grab().save(str(args.output / "combo-disabled.png"))
+    dialog.reject()
     print("六个页面截图已保存到：" + str(args.output))
 
 

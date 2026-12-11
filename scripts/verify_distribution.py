@@ -30,6 +30,10 @@ def main():
     report = json.loads((root / "smoke-report.json").read_text("utf-8"))
     if report["pages"] != 6 or not report["frozen"]:
         raise RuntimeError("冻结应用页面检查失败")
+    if report.get("ip_batch_preview_rows") != 2 or not report.get("ip_batch_can_save"):
+        raise RuntimeError("冻结应用按 IP 批量添加界面检查失败")
+    if not report.get("device_error_keeps_form") or not report.get("device_retry_saved"):
+        raise RuntimeError("冻结应用校验失败后的表单保留或再次保存检查失败")
     version = store.one("SELECT id FROM versions ORDER BY rowid DESC LIMIT 1")["id"]
     batch = Service(store).create_batch([1, 2, 3], version, "安装包验收")
     worker = subprocess.run(

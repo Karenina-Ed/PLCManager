@@ -1,3 +1,7 @@
+from pathlib import Path
+
+_ASSETS = (Path(__file__).parent / "assets").as_posix()
+
 STYLE = """
 * { font-family: 'Microsoft YaHei UI', 'Segoe UI'; font-size: 13px; }
 QMainWindow, QDialog { background: #f3f6fa; color: #172b4d; }
@@ -20,7 +24,18 @@ QPushButton#primary { background: #2563eb; color: white; border: 1px solid #2563
 QPushButton#primary:hover { background: #174fd0; }
 QPushButton#danger { color: #b84242; }
 QLineEdit, QComboBox, QTextEdit, QPlainTextEdit { padding: 8px; background: white; border: 1px solid #dce4ef; border-radius: 6px; color: #243654; selection-background-color: #dbe9ff; }
-QComboBox { min-width: 90px; }
+QComboBox { min-width: 90px; min-height: 20px; padding: 8px 36px 8px 12px; background: #ffffff; border: 1px solid #dce4ef; border-radius: 8px; }
+QComboBox:hover { border-color: #9ebcf2; background: #fbfdff; }
+QComboBox:focus, QComboBox:on { border: 1px solid #4f87ee; background: #ffffff; }
+QComboBox:disabled { color: #9ba8ba; background: #f0f3f8; border-color: #e2e8f0; }
+QComboBox::drop-down { subcontrol-origin: padding; subcontrol-position: top right; width: 32px; border: none; border-top-right-radius: 8px; border-bottom-right-radius: 8px; background: transparent; }
+QComboBox::down-arrow { image: url("__ASSETS__/chevron-down.svg"); width: 16px; height: 16px; }
+QComboBox::down-arrow:on { image: url("__ASSETS__/chevron-up.svg"); }
+QComboBox::down-arrow:disabled { image: url("__ASSETS__/chevron-disabled.svg"); }
+QComboBox QLineEdit { border: none; border-radius: 0; padding: 0; background: transparent; selection-background-color: #dbe9ff; }
+QComboBox QAbstractItemView { border: 1px solid #dce4ef; border-radius: 8px; padding: 5px; background: #ffffff; color: #344967; outline: 0; selection-background-color: #eaf1ff; selection-color: #175bd3; }
+QComboBox QAbstractItemView::item { min-height: 28px; padding: 5px 10px; border: none; border-radius: 5px; }
+QComboBox QAbstractItemView::item:hover, QComboBox QAbstractItemView::item:selected { background: #eaf1ff; color: #175bd3; }
 QTableWidget { background: white; alternate-background-color: #f8faff; border: 1px solid #e3e9f1; border-radius: 7px; gridline-color: #edf1f7; selection-background-color: #e6efff; selection-color: #154ba7; }
 QTableWidget::item { padding: 8px; }
 QHeaderView::section { background: #f7f9fc; color: #687a94; padding: 11px 8px; border: none; border-bottom: 1px solid #e3e9f1; font-weight: 600; }
@@ -30,4 +45,4 @@ QCheckBox { spacing: 8px; }
 QStatusBar { background: white; color: #687a94; }
 QScrollBar:vertical { width: 10px; background: #f3f6fa; }
 QScrollBar::handle:vertical { background: #cbd5e4; border-radius: 4px; min-height: 25px; }
-"""
+""".replace("__ASSETS__", _ASSETS)

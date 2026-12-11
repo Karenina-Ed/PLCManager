@@ -4,9 +4,11 @@ import hashlib
 import ipaddress
 import json
 import os
+import re
 import shutil
 import subprocess
 import uuid
+from collections import Counter
 from pathlib import Path
 
 from .storage import canonical, event, now
@@ -14,6 +16,7 @@ from .storage import canonical, event, now
 MODELS = ("AM521", "AM522")
 ACTIVE = ("preflight", "backing_up", "downloading", "verifying")
 FAULTS = ("", "preflight", "backing_up", "downloading", "verifying", "parameters")
+MAX_IP_BATCH = 1000
 
 
 def sha256(path):
@@ -67,9 +70,122 @@ def ensure_idle(db, device_id):
         raise ValueError("设备存在未结束的发布任务，不能修改或删除")
 
 
+def generate_ip_devices(
+    *,
+    model,
+    project,
+    workshop,
+    prefix="OHT-",
+    start_number=1,
+    digits=3,
+    numbering="sequence",
+    start_ip="",
+    end_ip="",
+    ip_list=None,
+):
+    """按输入顺序生成设备台账，不探测网络，也不复制任何车辆独立参数。"""
+    if numbering not in ("sequence", "last_octet") or not 1 <= digits <= 8 or start_number < 0:
+        raise ValueError("设备编号规则无效")
+    if ip_list is None:
+        try:
+            first = ipaddress.IPv4Address(start_ip.strip())
+            last = ipaddress.IPv4Address(end_ip.strip())
+        except ipaddress.AddressValueError as exc:
+            raise ValueError("请输入有效的起始和结束 IPv4 地址") from exc
+        count = int(last) - int(first) + 1
+        if count <= 0:
+            raise ValueError("结束 IP 不能小于起始 IP")
+        if count > MAX_IP_BATCH:
+            raise ValueError(f"单次最多添加 {MAX_IP_BATCH} 台设备，请缩小 IP 范围")
+        addresses = [str(ipaddress.IPv4Address(int(first) + offset)) for offset in range(count)]
+    else:
+        addresses = [item for item in re.split(r"[\s,，;；]+", ip_list.strip()) if item]
+        if not addresses:
+            raise ValueError("请填写至少一个 IPv4 地址")
+        if len(addresses) > MAX_IP_BATCH:
+            raise ValueError(f"单次最多添加 {MAX_IP_BATCH} 台设备")
+    result = []
+    for index, address in enumerate(addresses):
+        try:
+            ip = str(ipaddress.IPv4Address(address))
+            number = start_number + index if numbering == "sequence" else int(ip.rsplit(".", 1)[1])
+            result.append(
+                validate_device(
+                    {
+                        "code": f"{prefix.strip()}{number:0{digits}d}",
+                        "ip": ip,
+                        "model": model,
+                        "project": project,
+                        "workshop": workshop,
+                        "parameters": {},
+                    }
+                )
+            )
+        except ValueError as exc:
+            raise ValueError(f"第 {index + 1} 个地址（{address}）：{exc}") from exc
+    return result
+
+
+def device_addition_preview(values, existing):
+    ip_counts = Counter(value["ip"] for value in values)
+    code_counts = Counter(value["code"] for value in values)
+    existing_ips = {value["ip"] for value in existing}
+    existing_codes = {value["code"] for value in existing}
+    result = []
+    for value in values:
+        conflicts = []
+        if ip_counts[value["ip"]] > 1:
+            conflicts.append("本批次 IP 重复")
+        if code_counts[value["code"]] > 1:
+            conflicts.append("本批次编号重复")
+        if value["ip"] in existing_ips:
+            conflicts.append("IP 已存在")
+        if value["code"] in existing_codes:
+            conflicts.append("编号已存在")
+        result.append({**value, "conflicts": conflicts})
+    return result
+
+
 class Service:
     def __init__(self, store):
         self.store = store
+
+    def preview_device_additions(self, values):
+        if not values or len(values) > MAX_IP_BATCH:
+            raise ValueError(f"请选择 1～{MAX_IP_BATCH} 台设备")
+        normalized = [validate_device(value) for value in values]
+        return device_addition_preview(normalized, self.store.rows("SELECT code,ip FROM devices"))
+
+    def add_devices(self, values):
+        """提交时重新核对冲突；设备台账与模拟运行记录在同一事务中创建。"""
+        if not values or len(values) > MAX_IP_BATCH:
+            raise ValueError(f"请选择 1～{MAX_IP_BATCH} 台设备")
+        normalized = [validate_device(value) for value in values]
+        ids = []
+        with self.store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            preview = device_addition_preview(
+                normalized, db.execute("SELECT code,ip FROM devices").fetchall()
+            )
+            conflicts = [row for row in preview if row["conflicts"]]
+            if conflicts:
+                first = conflicts[0]
+                raise ValueError(
+                    f"发现 {len(conflicts)} 台冲突，未添加任何设备：{first['ip']} / "
+                    f"{first['code']}：{'、'.join(first['conflicts'])}"
+                )
+            for value in normalized:
+                cursor = db.execute(
+                    f"INSERT INTO devices({','.join(value)},updated_at) VALUES "
+                    f"({','.join('?' for _ in range(len(value) + 1))})",
+                    (*value.values(), now()),
+                )
+                ids.append(cursor.lastrowid)
+                db.execute(
+                    "INSERT INTO mock_runtime VALUES (?,?,?)", (cursor.lastrowid, "", value["parameters"])
+                )
+            event(db, None, None, f"按 IP 批量添加设备，共 {len(ids)} 台；初始状态未查询")
+        return ids
 
     def save_device(self, values, device_id=None):
         value = validate_device(values)

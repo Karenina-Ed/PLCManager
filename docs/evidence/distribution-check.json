@@ -2,6 +2,10 @@
   "environment": "mock",
   "pages": 6,
   "frozen": true,
+  "ip_batch_preview_rows": 2,
+  "ip_batch_can_save": true,
+  "device_error_keeps_form": true,
+  "device_retry_saved": true,
   "worker_tasks": 3,
   "worker_status": "succeeded",
   "vendor_network_access": false

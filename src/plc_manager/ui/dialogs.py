@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -22,7 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..service import FAULTS, MODELS
+from ..service import FAULTS, MODELS, validate_device
 
 
 def buttons(dialog, layout):
@@ -36,8 +37,10 @@ def buttons(dialog, layout):
 
 
 class DeviceDialog(QDialog):
-    def __init__(self, device=None, parent=None):
+    def __init__(self, device=None, parent=None, *, on_save=None):
         super().__init__(parent)
+        self._on_save = on_save
+        self._saved = False
         device = device or {}
         self.setWindowTitle("编辑设备" if device else "添加设备")
         self.resize(510, 550)
@@ -77,6 +80,25 @@ class DeviceDialog(QDialog):
         form.addRow("故障注入", self.fault)
         layout.addLayout(form)
         buttons(self, layout)
+
+    def accept(self):
+        if self._saved:
+            return
+        try:
+            values = self.values()
+            validate_device(values)
+            if self._on_save is not None:
+                self._on_save(values)
+        except Exception as exc:
+            # 校验及数据库保存都在关闭前完成；失败只关闭提示框，保留整个表单。
+            QMessageBox.warning(self, "操作未完成", str(exc))
+            for field in self.fields.values():
+                if not field.text().strip():
+                    field.setFocus()
+                    break
+            return
+        self._saved = True
+        super().accept()
 
     def values(self):
         return {
