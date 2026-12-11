@@ -220,6 +220,11 @@ class Service:
                     f"UPDATE devices SET {','.join(k + '=?' for k in value)},updated_at=? WHERE id=?",
                     (*value.values(), now(), device_id),
                 )
+                if value["ip"] != old["ip"] or value["model"] != old["model"]:
+                    db.execute(
+                        "UPDATE devices SET current_version='',current_source='mock',current_observation='',current_fingerprint='',online=NULL WHERE id=?",
+                        (device_id,),
+                    )
                 # 模拟器允许空闲时设置参数；这不是实际 PLC 的参数写入接口。
                 if not old["maintenance"]:
                     db.execute(
@@ -247,8 +252,9 @@ class Service:
             sheet = workbook.active
             rows = sheet.iter_rows(values_only=True)
             headers = next(rows, ())
-            expected = ["设备编号", "IP地址", "PLC型号", "项目", "车间", "独立参数JSON"]
-            if list(headers) != expected:
+            expected = ["设备编号", "CPE IP地址", "PLC型号", "项目", "车间", "独立参数JSON"]
+            normalized = ["CPE IP地址" if value == "IP地址" else value for value in headers]
+            if normalized != expected:
                 raise ValueError("表头必须依次为：" + "、".join(expected))
             values = []
             for line, row in enumerate(rows, 2):
@@ -408,6 +414,8 @@ class Service:
         result = []
         for device_id in dict.fromkeys(ids):
             device = self.store.one("SELECT * FROM devices WHERE id=?", (device_id,))
+            if device["current_source"] == "plc":
+                raise ValueError(device["code"] + " 已有现场当前版本，模拟发布不能覆盖现场记录")
             if device["model"] not in MODELS:
                 raise ValueError("仅支持 AM521；旧型号记录仅供历史追溯")
             artifact = self.verified_artifact(version_id, device["model"])
@@ -539,6 +547,8 @@ class Service:
             ensure_idle(db, device_id)
             device = db.execute("SELECT * FROM devices WHERE id=?", (device_id,)).fetchone()
             runtime = db.execute("SELECT * FROM mock_runtime WHERE device_id=?", (device_id,)).fetchone()
+            if device and device["current_source"] == "plc":
+                raise ValueError("模拟核实不能覆盖现场当前版本")
             if not device or not device["mock_online"] or device["mock_fault"]:
                 raise ValueError("请先清除模拟故障并确认模拟设备在线")
             if canonical(json.loads(runtime["parameters"])) != device["parameters"]:

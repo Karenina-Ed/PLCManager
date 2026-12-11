@@ -1,0 +1,59 @@
+{
+  "started_at": "2026-12-11T06:25:15.780438+00:00",
+  "finished_at": "2026-12-11T06:25:49.435551+00:00",
+  "frozen_worker": true,
+  "result": "succeeded",
+  "cpe_ip": "10.10.70.144",
+  "route": {
+    "node": "0000",
+    "port": 1217,
+    "transport": "inopro_gateway"
+  },
+  "current_program": {
+    "version_name": "现场-ffe84daf95bd",
+    "fingerprint": "ffe84daf95bdcd4cb00c19832675218f55f33530c9c018e0b5a2448c0fbbad38",
+    "source": "plc",
+    "runtime": {
+      "before": {
+        "application": "Application",
+        "code_guid": "f24b50d3-0000-0000-0000-000000000000",
+        "state": "run",
+        "data_guid": "6d70690a-0000-0000-0000-000000000000"
+      },
+      "after": {
+        "application": "Application",
+        "code_guid": "f24b50d3-0000-0000-0000-000000000000",
+        "state": "run",
+        "data_guid": "6d70690a-0000-0000-0000-000000000000"
+      },
+      "type": "runtime"
+    },
+    "application_header_matches_runtime": true,
+    "file_sha256": "43baee87ddd3a5b63f1fc74bd867f144b0cefa1892d769e61608cd3da32beb63"
+  },
+  "files": [
+    {
+      "index": 0,
+      "sha256": "43baee87ddd3a5b63f1fc74bd867f144b0cefa1892d769e61608cd3da32beb63",
+      "remote": "PlcLogic/Application/Application.app",
+      "size": 2853284,
+      "verification": "double-read-sha256",
+      "type": "file",
+      "path": "Application.app"
+    },
+    {
+      "index": 1,
+      "sha256": "3cffce86dcb2b7b4a0ab6fdf729941f03bc43c687a9f30e0e68428d1b91a6681",
+      "remote": "PlcLogic/Application/Application.crc",
+      "size": 20,
+      "verification": "double-read-sha256",
+      "type": "file",
+      "path": "Application.crc"
+    }
+  ],
+  "archive": "I:\\PLCManager\\data\\backups\\CPE-10.10.70.144-current-20261211.plcbackup.zip",
+  "archive_sha256": "78c3058f200370d41e9b6119479cdf56ba5fadc1f22c44ed4eb85ffa42834fcb",
+  "parameters_unchanged": true,
+  "template_unchanged": true,
+  "plc_write_operations": []
+}

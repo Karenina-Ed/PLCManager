@@ -1,5 +1,7 @@
 """上载前确认目标，并查看持久化备份记录。"""
 
+import json
+
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -19,7 +21,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from ..backups import DEFAULT_TOOL, KINDS, export_backup
+from ..backups import KINDS, export_backup
+from ..gateway import DEFAULT_IDE
 
 
 class UploadDialog(QDialog):
@@ -27,42 +30,50 @@ class UploadDialog(QDialog):
         super().__init__(parent)
         self.store, self.device, self.on_start = store, device, on_start
         self.started = False
-        self.setWindowTitle("上载 PLC 程序备份")
+        self.setWindowTitle("读取 PLC 当前程序 / 历史备份")
         self.resize(650, 550)
         layout = QVBoxLayout(self)
-        target = QLabel(f"目标设备：{device['code']}  ·  {device['ip']}  ·  {device['model']}")
+        target = QLabel(f"目标设备：{device['code']}  ·  CPE {device['ip']}  ·  {device['model']}")
         target.setObjectName("sectionTitle")
         layout.addWidget(target)
-        note = QLabel(
-            "读取 PLC 中已有的程序备份到本地。备份不一定等于当前运行程序，"
-            "也不等于可编辑工程源代码；如 PLC 未保存所选备份，任务会明确失败。"
-        )
-        note.setWordWrap(True)
-        layout.addWidget(note)
+        self.note = QLabel()
+        self.note.setWordWrap(True)
+        layout.addWidget(self.note)
         connection_note = QLabel(
-            "连接方式：直接访问 PLC IP 的 TCP 10855 端口。"
-            "IDE 网关地址及 1217 端口不能作为此入口的 PLC 地址；暂不支持经 IDE 网关上载。"
+            "连接通道：CPE IP → TCP 1217 网关 → PLC 节点 0000。"
+            "请确认设备台账填写的是 CPE IP，旧记录需要自行核对；无需填写 PLC 内部 IP。"
         )
         connection_note.setWordWrap(True)
         layout.addWidget(connection_note)
         form = QFormLayout()
         self.environment = QComboBox()
         self.environment.addItem("模拟上载（不连接网络）", "mock")
-        self.environment.addItem("真实 PLC 只读上载（试验功能，待现场验证）", "production_readonly")
+        self.environment.addItem("真实 PLC 只读上载（CPE 网关）", "production_readonly")
         form.addRow("上载环境", self.environment)
         self.kind = QComboBox()
         for value, text in KINDS.items():
-            self.kind.addItem(text, value)
-        form.addRow("备份类型", self.kind)
+            if value != "manual":
+                self.kind.addItem(text, value)
+        form.addRow("读取内容", self.kind)
+        self.kind.currentIndexChanged.connect(self.update_note)
+        self.update_note()
         self.operator = QLineEdit(store.setting("operator"))
         form.addRow("操作人", self.operator)
-        self.tool = QLineEdit(store.setting("inopro_tool_dir", DEFAULT_TOOL))
+        self.tool = QLineEdit(store.setting("inopro_ide_path", DEFAULT_IDE))
         tool_row = QHBoxLayout()
         tool_row.addWidget(self.tool)
-        browse = QPushButton("选择目录")
+        browse = QPushButton("选择程序")
         browse.clicked.connect(self.choose_tool)
         tool_row.addWidget(browse)
-        form.addRow("本机 InoProShopTool", tool_row)
+        form.addRow("本机 InoProShop", tool_row)
+        self.template = QLineEdit(store.setting("inopro_gateway_template"))
+        template_row = QHBoxLayout()
+        template_row.addWidget(self.template)
+        template_browse = QPushButton("选择工程")
+        template_browse.clicked.connect(self.choose_template)
+        template_row.addWidget(template_browse)
+        form.addRow("AM521 连接模板", template_row)
+        self.template.setPlaceholderText("仅用于建立连接；版本来自 PLC 实机读取")
         self.username, self.password = QLineEdit(), QLineEdit()
         self.username.setPlaceholderText("可选；留空时不发起登录")
         self.password.setEchoMode(QLineEdit.EchoMode.Password)
@@ -70,7 +81,7 @@ class UploadDialog(QDialog):
         form.addRow("PLC 用户名", self.username)
         form.addRow("PLC 密码", self.password)
         layout.addLayout(form)
-        self.confirm = QCheckBox(f"已核对 {device['ip']}，允许连接并读取该 PLC 的已有备份")
+        self.confirm = QCheckBox(f"已核对 CPE {device['ip']}:1217 / 节点 0000，允许只读采集程序")
         layout.addWidget(self.confirm)
         self.destination = QLabel("备份保存位置：" + str(store.root / "program-backups"))
         self.destination.setWordWrap(True)
@@ -85,14 +96,31 @@ class UploadDialog(QDialog):
         self.environment.currentIndexChanged.connect(self.update_environment)
         self.update_environment()
 
+    def update_note(self):
+        self.note.setText(
+            "读取当前应用标识和程序文件，核对一致后归档并更新这辆车的当前版本。"
+            "连接模板仅用于通信；没有文本版本号时生成现场版本标识。程序镜像不是可编辑工程。"
+            if self.kind.currentData() == "current"
+            else "读取 PLC 中已有历史备份到本地；历史备份不会更新车辆当前版本，也不代表当前运行程序。"
+        )
+
     def choose_tool(self):
-        directory = QFileDialog.getExistingDirectory(self, "选择 InoProShopTool 目录", self.tool.text())
-        if directory:
-            self.tool.setText(directory)
+        path, _ = QFileDialog.getOpenFileName(
+            self, "选择 InoProShop.exe", self.tool.text(), "InoProShop (InoProShop.exe)"
+        )
+        if path:
+            self.tool.setText(path)
+
+    def choose_template(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "选择 AM521 连接模板", self.template.text(), "工程 (*.project)"
+        )
+        if path:
+            self.template.setText(path)
 
     def update_environment(self):
         real = self.environment.currentData() == "production_readonly"
-        for widget in (self.tool, self.username, self.password, self.confirm):
+        for widget in (self.tool, self.template, self.username, self.password, self.confirm):
             widget.setEnabled(real)
         self.confirm.setChecked(False)
 
@@ -109,13 +137,16 @@ class UploadDialog(QDialog):
                 raise ValueError("用户名或密码超过允许长度")
             if real:
                 if not self.confirm.isChecked():
-                    raise ValueError("请先核对目标 IP 并确认允许只读上载")
+                    raise ValueError("请先核对 CPE IP 和节点并确认允许只读上载")
                 if self.password.text() and not self.username.text().strip():
                     raise ValueError("使用密码时请填写 PLC 用户名")
                 # 文件指纹校验在后台进程执行；界面只检查目录是否填写。
                 if not self.tool.text().strip():
-                    raise ValueError("请选择本机 InoProShopTool 安装目录")
-                self.store.set_setting("inopro_tool_dir", self.tool.text().strip())
+                    raise ValueError("请选择本机 InoProShop.exe")
+                if not self.template.text().strip():
+                    raise ValueError("请选择 AM521 连接模板工程")
+                self.store.set_setting("inopro_ide_path", self.tool.text().strip())
+                self.store.set_setting("inopro_gateway_template", self.template.text().strip())
             self.on_start(
                 self.environment.currentData(),
                 self.kind.currentData(),
@@ -137,15 +168,17 @@ class BackupHistoryDialog(QDialog):
     def __init__(self, store, parent=None, selected=None):
         super().__init__(parent)
         self.store, self.selected = store, selected
-        self.setWindowTitle("PLC 程序上载备份")
+        self.setWindowTitle("PLC 现场版本与历史备份")
         self.resize(1100, 680)
         layout = QVBoxLayout(self)
-        note = QLabel("备份与版本仓库分开保存；模拟备份和真实备份分别标识。只有完成校验的备份才允许导出。")
+        note = QLabel(
+            "现场版本来自 PLC 实机标识与程序文件校验；历史备份单独标记。只有已完成校验的归档才允许导出。"
+        )
         note.setWordWrap(True)
         layout.addWidget(note)
-        self.table = QTableWidget(0, 6)
+        self.table = QTableWidget(0, 7)
         self.table.setHorizontalHeaderLabels(
-            ["设备 / IP", "环境", "备份类型", "状态", "创建时间（UTC）", "操作人"]
+            ["设备 / IP", "环境", "读取内容", "状态", "创建时间（UTC）", "操作人", "现场版本"]
         )
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
@@ -192,6 +225,7 @@ class BackupHistoryDialog(QDialog):
                 states.get(row["status"], row["status"]),
                 row["created_at"][:19].replace("T", " "),
                 row["operator"],
+                (json.loads(row["metadata"]).get("current_program") or {}).get("version_name", ""),
             ]
             for col, value in enumerate(values):
                 item = QTableWidgetItem(value)
@@ -213,6 +247,15 @@ class BackupHistoryDialog(QDialog):
         self.selected = row["id"]
         self.export_button.setEnabled(row["status"] == "succeeded")
         text = f"SHA256：{row['sha256'] or '尚未生成'}\n保存位置：{row['path'] or '尚未生成'}\n"
+        current = json.loads(row["metadata"]).get("current_program")
+        if current:
+            runtime = current["runtime"]["after"]
+            text = (
+                f"当前版本：{current['version_name']}\n版本指纹：{current['fingerprint']}\n"
+                f"应用：{runtime['application']} / 状态：{runtime['state']}\n"
+                f"代码标识：{runtime['code_guid']}\n数据标识：{runtime['data_guid']}\n"
+                "采集时程序文件头与运行标识一致；不是可编辑工程或已验证可发布包。\n\n"
+            ) + text
         if row["error"]:
             text += "失败原因：" + row["error"] + "\n"
         text += "\n" + row["log"]

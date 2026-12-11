@@ -1,0 +1,193 @@
+{
+  "info": [
+    {
+      "modified": "2026/12/9 10:40:17", 
+      "project": "FTOHT-C-V1.00-MLCR-[20261208]鍔犵渷鐮佺畻娉?", 
+      "author": "", 
+      "name": "Application", 
+      "description": "", 
+      "version": ""
+    }
+  ], 
+  "checksums_after": [
+    {
+      "code_guid": "f24b50d3-0000-0000-0000-000000000000", 
+      "name": "Application", 
+      "ok": true, 
+      "data_guid": "6d70690a-0000-0000-0000-000000000000"
+    }
+  ], 
+  "PlcLogic": [
+    {
+      "flag": 2, 
+      "name": ".", 
+      "size": 0
+    }, 
+    {
+      "flag": 2, 
+      "name": "..", 
+      "size": 0
+    }, 
+    {
+      "flag": 2, 
+      "name": "_cnc", 
+      "size": 0
+    }, 
+    {
+      "flag": 2, 
+      "name": "visu", 
+      "size": 0
+    }, 
+    {
+      "flag": 2, 
+      "name": "ac_persistence", 
+      "size": 0
+    }, 
+    {
+      "flag": 0, 
+      "name": "Application.cc.file", 
+      "size": 2463220
+    }, 
+    {
+      "flag": 2, 
+      "name": "trend", 
+      "size": 0
+    }, 
+    {
+      "flag": 2, 
+      "name": "alarms", 
+      "size": 0
+    }, 
+    {
+      "flag": 2, 
+      "name": "Application", 
+      "size": 0
+    }
+  ], 
+  "started_at": "2026-12-11T05:58:35.153000Z", 
+  "PlcLogic/alarms": [
+    {
+      "flag": 2, 
+      "name": ".", 
+      "size": 0
+    }, 
+    {
+      "flag": 2, 
+      "name": "..", 
+      "size": 0
+    }
+  ], 
+  "plc_write_operations": [], 
+  "cpe": "10.10.70.144:1217", 
+  "result": "succeeded", 
+  "applications": [
+    {
+      "code_guid": "f24b50d3-0000-0000-0000-000000000000", 
+      "state": "run", 
+      "name": "Application", 
+      "checksums_ok": true, 
+      "data_guid": "6d70690a-0000-0000-0000-000000000000"
+    }
+  ], 
+  "PlcLogic/_cnc": [
+    {
+      "flag": 2, 
+      "name": ".", 
+      "size": 0
+    }, 
+    {
+      "flag": 2, 
+      "name": "..", 
+      "size": 0
+    }
+  ], 
+  "PlcLogic/trend": [
+    {
+      "flag": 2, 
+      "name": ".", 
+      "size": 0
+    }, 
+    {
+      "flag": 2, 
+      "name": "..", 
+      "size": 0
+    }
+  ], 
+  "PlcLogic/visu": [
+    {
+      "flag": 2, 
+      "name": ".", 
+      "size": 0
+    }, 
+    {
+      "flag": 2, 
+      "name": "..", 
+      "size": 0
+    }
+  ], 
+  "read_files": [
+    {
+      "header_hex": "8101d400708c80004170706c69636174696f6e0071a08000d3504bf20000000000000000000000000a69706d0000000000000000000000007484800000000000758480005100f410778480000610000076848000320b050355cd10000200030000000000140000000000000081019000100e4170706c69636174696f6e000000", 
+      "name": "Application.app", 
+      "sha256": "43baee87ddd3a5b63f1fc74bd867f144b0cefa1892d769e61608cd3da32beb63", 
+      "size": 2853284
+    }, 
+    {
+      "header_hex": "b11a9000711c7deb4170706c69636174696f6e00", 
+      "name": "Application.crc", 
+      "sha256": "3cffce86dcb2b7b4a0ab6fdf729941f03bc43c687a9f30e0e68428d1b91a6681", 
+      "size": 20
+    }
+  ], 
+  "finished_at": "2026-12-11T05:58:53.384000Z", 
+  "PlcLogic/Application": [
+    {
+      "flag": 2, 
+      "name": ".", 
+      "size": 0
+    }, 
+    {
+      "flag": 2, 
+      "name": "..", 
+      "size": 0
+    }, 
+    {
+      "flag": 0, 
+      "name": "PersistentGVLXmlDefineNew.xml", 
+      "size": 58313
+    }, 
+    {
+      "flag": 0, 
+      "name": "memory.mem", 
+      "size": 524288
+    }, 
+    {
+      "flag": 0, 
+      "name": "Application.app", 
+      "size": 2853284
+    }, 
+    {
+      "flag": 0, 
+      "name": "Application.crc", 
+      "size": 20
+    }, 
+    {
+      "flag": 0, 
+      "name": "Application.ret", 
+      "size": 4120
+    }
+  ], 
+  "PlcLogic/ac_persistence": [
+    {
+      "flag": 2, 
+      "name": ".", 
+      "size": 0
+    }, 
+    {
+      "flag": 2, 
+      "name": "..", 
+      "size": 0
+    }
+  ], 
+  "node": "0000"
+}

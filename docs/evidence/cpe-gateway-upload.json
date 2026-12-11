@@ -1,0 +1,104 @@
+{
+  "started_at": "2026-12-11T05:40:48.947661+00:00",
+  "finished_at": "2026-12-11T05:41:40.003085+00:00",
+  "result": "succeeded",
+  "frozen_worker": true,
+  "cpe_ip": "10.10.70.144",
+  "route": {
+    "node": "0000",
+    "port": 1217,
+    "transport": "inopro_gateway"
+  },
+  "identity": {
+    "cpe_ip": "10.10.70.144",
+    "device_id": "10F4 0051",
+    "model": "AM521-0808TP/TN",
+    "node": "0000",
+    "node_name": "AM521-0808TP/TN",
+    "platform": "Inovance-ARM-Linux",
+    "source": "plc_GetTargetIdent",
+    "type": "identity",
+    "vendor": "Shenzen Inovance Technology Co., Ltd.",
+    "version": "3.5.11.50"
+  },
+  "files": [
+    {
+      "index": 0,
+      "path": "000.bin",
+      "remote": "Application_bak_download/Application.app",
+      "sha256": "36e9bd346bb0df9240f32718a67cd6886f8c0019e650d999909870c00788cc8e",
+      "size": 2851392,
+      "type": "file",
+      "verification": "double-read-sha256"
+    },
+    {
+      "index": 1,
+      "path": "001.bin",
+      "remote": "Application_bak_download/Application.cc.file",
+      "sha256": "4677cb20cd4600da88a9b6f9da9ad77b65c6e45a61dd4e3d5df9342d86b4e758",
+      "size": 2458064,
+      "type": "file",
+      "verification": "double-read-sha256"
+    },
+    {
+      "index": 2,
+      "path": "002.bin",
+      "remote": "Application_bak_download/Application.crc",
+      "sha256": "9ed5e939dca007b490a268ec6f9506e63edcce0ddf2bc64c2d9a157e496194ce",
+      "size": 20,
+      "type": "file",
+      "verification": "double-read-sha256"
+    },
+    {
+      "index": 3,
+      "path": "003.bin",
+      "remote": "Application_bak_download/Application.ret",
+      "sha256": "445f0db8fdbacb51ed0e6b4c42a21db190aabf090354045b6a30621adc9cd9a4",
+      "size": 4120,
+      "type": "file",
+      "verification": "double-read-sha256"
+    },
+    {
+      "index": 4,
+      "path": "004.bin",
+      "remote": "Application_bak_download/PersistentGVLXmlDefineNew.xml",
+      "sha256": "35e8d6a576439879e91e0db0b0f2b997d2d25ae3482add67faf220e032a17bb9",
+      "size": 58313,
+      "type": "file",
+      "verification": "double-read-sha256"
+    },
+    {
+      "index": 5,
+      "path": "005.bin",
+      "remote": "Application_bak_download/app_package.dfop",
+      "sha256": "4f3225e978c290e8fa79519b06e4c914baa859469e39a12c797a14e923f1ef32",
+      "size": 614499,
+      "type": "file",
+      "verification": "double-read-sha256"
+    },
+    {
+      "index": 6,
+      "path": "006.bin",
+      "remote": "Application_bak_download/bakdownload.txt",
+      "sha256": "dcc888084afc8e1fd4727620135809544052c0d1d14eefb9f3fd66bc0217ed05",
+      "size": 49,
+      "type": "file",
+      "verification": "double-read-sha256"
+    },
+    {
+      "index": 7,
+      "path": "007.bin",
+      "remote": "Application_bak_download/memory.mem",
+      "sha256": "86e87b3dcb67077c318d346604d4658bb78935b19fc26d4d17f4c1ae115c0385",
+      "size": 524288,
+      "type": "file",
+      "verification": "double-read-sha256"
+    }
+  ],
+  "archive": "I:\\PLCManager\\data\\cpe-validation\\program-backups\\937f5a907eed433b86a433fb5fcab73f\\program.plcbackup.zip",
+  "archive_sha256": "fe111a30f9690414336350a2536a0033caa1305e8f5bcb0c5d1430cc757bf9c9",
+  "device_record_unchanged": true,
+  "template_sha256_unchanged": "c5ab41a3183b4894e86212e4236ed4bede46f9b56e07d4ba0ac35fcca97a03d0",
+  "plc_write_operations": [],
+  "exported_backup": "I:\\PLCManager\\data\\backups\\CPE-10.10.70.144-20261211.plcbackup.zip"
+}

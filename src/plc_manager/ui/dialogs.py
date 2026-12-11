@@ -45,12 +45,12 @@ class DeviceDialog(QDialog):
         self.setWindowTitle("编辑设备" if device else "添加设备")
         self.resize(510, 550)
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("AM521 设备台账 · 保存时不会连接 PLC"))
+        layout.addWidget(QLabel("AM521 · CPE 网关 1217 → 节点 0000 · 保存时不连接 PLC"))
         form = QFormLayout()
         self.fields = {}
         for key, label in (
             ("code", "设备编号"),
-            ("ip", "PLC IP 地址"),
+            ("ip", "CPE IP 地址"),
             ("project", "项目"),
             ("workshop", "车间"),
         ):

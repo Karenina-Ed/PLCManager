@@ -20,7 +20,10 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "plc_manager.ui" = ["assets/*.svg"]
-"plc_manager" = ["vendor/*.cs"]
+"plc_manager" = ["vendor/*.cs", "vendor/*.py"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/plc_manager/vendor/*.py" = ["F821", "E402", "I001"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

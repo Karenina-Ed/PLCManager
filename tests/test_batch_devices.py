@@ -181,7 +181,7 @@ def test_device_page_batch_button_refreshes_table(qtbot, store, monkeypatch):
         return dialog.result()
 
     monkeypatch.setattr(BatchDeviceDialog, "exec", submit)
-    entry = next(button for button in window.findChildren(QPushButton) if button.text() == "按 IP 批量添加")
+    entry = next(button for button in window.findChildren(QPushButton) if button.text() == "按 CPE IP 批量添加")
     qtbot.mouseClick(entry, Qt.MouseButton.LeftButton)
     assert window.devices.rowCount() == 3
     assert "3 台" in window.statusBar().currentMessage()

@@ -1,4 +1,4 @@
-"""按 IP 范围或列表生成设备，先预览冲突再整批保存。"""
+"""按 CPE IP 范围或列表生成设备，先预览冲突再整批保存。"""
 
 import sqlite3
 
@@ -32,13 +32,13 @@ class BatchDeviceDialog(QDialog):
         self.service = service
         self.pending = []
         self.added_ids = []
-        self.setWindowTitle("按 IP 批量添加设备")
+        self.setWindowTitle("按 CPE IP 批量添加设备")
         self.resize(1000, 760)
         self.setMinimumSize(860, 680)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(22, 20, 22, 20)
         layout.setSpacing(12)
-        title = QLabel("按 IP 批量添加设备")
+        title = QLabel("按 CPE IP 批量添加设备")
         title.setObjectName("sectionTitle")
         layout.addWidget(title)
         note = QLabel(
@@ -52,15 +52,15 @@ class BatchDeviceDialog(QDialog):
         self.start_ip, self.end_ip = QLineEdit(), QLineEdit()
         self.start_ip.setPlaceholderText("例如 192.168.1.101")
         self.end_ip.setPlaceholderText("例如 192.168.1.220")
-        for text, widget in (("起始 IP", self.start_ip), ("结束 IP（含）", self.end_ip)):
+        for text, widget in (("起始 CPE IP", self.start_ip), ("结束 CPE IP（含）", self.end_ip)):
             range_layout.addWidget(QLabel(text))
             range_layout.addWidget(widget)
-        self.address_tabs.addTab(range_page, "连续 IP 范围")
+        self.address_tabs.addTab(range_page, "连续 CPE IP 范围")
         self.ip_list = QPlainTextEdit()
         self.ip_list.setPlaceholderText(
             "192.168.1.101\n192.168.1.103\n192.168.1.108\n支持换行、空格、逗号或分号分隔"
         )
-        self.address_tabs.addTab(self.ip_list, "粘贴 IP 列表")
+        self.address_tabs.addTab(self.ip_list, "粘贴 CPE IP 列表")
         self.address_tabs.setFixedHeight(145)
         layout.addWidget(self.address_tabs)
         fields = QHBoxLayout()
@@ -84,7 +84,7 @@ class BatchDeviceDialog(QDialog):
         self.prefix.setMaximumWidth(125)
         self.numbering = QComboBox()
         self.numbering.addItem("递增编号", "sequence")
-        self.numbering.addItem("按 IP 末段编号", "last_octet")
+        self.numbering.addItem("按 CPE IP 末段编号", "last_octet")
         self.start_number = QSpinBox()
         self.start_number.setRange(0, 99999999)
         self.start_number.setValue(1)
@@ -100,18 +100,18 @@ class BatchDeviceDialog(QDialog):
             codes.addWidget(QLabel(text))
             codes.addWidget(widget)
         layout.addLayout(codes)
-        description = QLabel("递增编号按 IP 输入顺序生成。每台车的独立参数初始为空，请添加后逐车维护。")
+        description = QLabel("递增编号按 CPE IP 输入顺序生成。每台车的独立参数初始为空，请添加后逐车维护。")
         description.setObjectName("muted")
         description.setWordWrap(True)
         layout.addWidget(description)
         self.preview_button = QPushButton("生成预览 / 检查冲突")
         self.preview_button.clicked.connect(self.preview)
         layout.addWidget(self.preview_button)
-        self.status = QLabel("填写 IP 与分组后生成预览。")
+        self.status = QLabel("填写 CPE IP 与分组后生成预览。")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
         self.table = QTableWidget(0, 6)
-        self.table.setHorizontalHeaderLabels(["设备编号", "IP 地址", "型号", "项目", "车间", "校验结果"])
+        self.table.setHorizontalHeaderLabels(["设备编号", "CPE IP 地址", "型号", "项目", "车间", "校验结果"])
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setAlternatingRowColors(True)

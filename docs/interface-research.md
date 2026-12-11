@@ -72,7 +72,7 @@
 5. 在独立副本上调用 `projects.open` 失败，返回空引用异常；原工程和副本 SHA256 一致，未保存或改动原工程。
 6. `online.gateways['814'].find_address_by_ip('192.168.1.88')` 实际返回超时：`No device responded to the scan request in time.` 此调用仅请求解析指定 IP，未调用全网 `perform_network_scan`。
 
-因此尚未取得 PLC 的实时身份、备份目录或程序内容，也没有完成真实文件上载。当前界面明确标记真实只读功能为试验入口，并提示 Tool 不支持直接复用 IDE 网关通道。恢复直连/受控转发，或完成汇川脚本网关通道验证后，才能验收现场功能；不自动修改 CPE 配置。
+此时尚未取得 PLC 的实时身份、备份目录或程序内容；这是初始探测结果。后续已完成下文记录的网关连接与文件读取，软件入口也已切换到网关适配器；不自动修改 CPE 配置。
 
 ### 按截图方式复测：连接与目录读取成功
 
@@ -87,7 +87,32 @@
 
 证据：[TCP 检查](evidence/gateway-connection-check.json)、[设备连接与厂商封装错误](evidence/screenshot-connection-result.json)、[最终目录查询成功](evidence/screenshot-directory-final-result.json)。
 
-**当前判断：截图的 CPE/IDE 网关路径可用。上载软件需要接入这一通道，不能用 10855 直连失败或 IP 解析超时来判定 PLC 无法连接。** 当前发布包尚未包含此脚本网关适配，真实程序文件传输、CRC/备份完整性及源工程可恢复性仍需分别验证。
+**该阶段确认截图的 CPE/IDE 网关路径可用。** 不能用 10855 直连失败或 IP 解析超时来判定 PLC 无法连接。随后的软件集成和文件传输结果如下。
+
+### CPE 网关接入软件及文件上载
+
+2026-12-11 已将真实上载入口切换到 `gateway.py` 和自有 IronPython 脚本，设备新增、批量添加及 Excel 模板均使用 CPE IP。默认端口 1217、节点 0000，不扫描全网、不解析 PLC 内部 IP。每次使用用户选择的 AM521 工程的临时副本，原工程不保存；匹配已有本机网关，或创建本次专用本机网关条目后清理。临时条目创建/删除已离线验证，见 `evidence/gateway-local-config.json`。
+
+- 独立正常 IDE 进程可打开副本并设置网关；`--noUI` 不支持该工程操作。空工程添加设备会停滞，因此没有把未经验证的自动建工程能力用于软件。
+- `GetTargetIdent` 只读实机返回：类型 `4102`、ID `10F4 0051`、版本 `3.5.11.50`、平台名 `Inovance-ARM-Linux`、节点名 `AM521-0808TP/TN`。型号校验依据实际类型/设备 ID，不把平台名当成型号，也不使用模板缓存冒充实机返回。
+- 目录与文件传输直接调用本机定制组件的同一只读服务，处理 WinForms 消息，等待句柄在 End 完成后释放。文件接收流按厂商实现使用可读写的本地 FileStream；未调用任何 PLC 下载/恢复方法。
+- IronPython 与 CPython 同时打开日志文件存在共享冲突，已改为每条事件写临时文件后原子改名，后台按序消费。加载异常有单独捕获；只读超时仅终止自己的新进程。
+- `Application_bak_download` 的 8 个文件已成功读回，包含 `Application.app`、`Application.cc.file`、`Application.crc`、`Application.ret`、`PersistentGVLXmlDefineNew.xml`、`app_package.dfop`、`bakdownload.txt`、`memory.mem`。每个文件读取两次比较 SHA256/长度，并在结束时复核目录；不声称拿到了远端 SHA256，也不声称这是一致性原子快照。
+- 完整任务验证记录在 `evidence/cpe-gateway-upload.json`。备份仅在本地保存，未执行 PLC 写入，也未验证恢复、源工程可编辑性或当前运行程序等同性。在线修改备份类型、认证场景、其他 CPE/节点/固件仍待各自验证。
+
+真实上载依赖本机 InoProShop V1.9.1.6，校验主程序、定制 ScriptDriverOnline 和 InoOnlineManager 三个文件指纹。分发包只包含自有脚本，不包含厂商 DLL、反编译源码或现场工程/程序备份。
+
+### 当前运行程序与现场版本登记
+
+用户澄清目标是读取本车当前程序并作为当前版本。历史下载备份与当前程序实测不同：历史 `Application.app` 为 2,851,392 字节，当前 `PlcLogic/Application/Application.app` 为 2,853,284 字节，不能相互替代。
+
+已静态核对并实测 `ReadApplicationList(out names,out states)`、`ReadApplicationCheckSum` 和 `ReadApplicationList2`。当前单个应用 `Application` 状态为 `run`，文本版本为空；代码标识为 `f24b50d3-0000-0000-0000-000000000000`，数据标识为 `6d70690a-0000-0000-0000-000000000000`。厂商项目名称字段存在字符解码问题，因此不用于版本身份。
+
+当前 `.app` 文件头中，已验证的 `Application` 名称标签之后是代码/数据两个 little-endian GUID，与实机值完全一致。读取前后再次查询运行标识，结果稳定。软件仅接受已实测的 AM521/Application 头部布局，不把这一解析器声明为通用 CODESYS 文件解析器；格式变化或与实时标识不符时拒绝登记。文件完整性另以双重读取和 SHA256 校验，不把 GUID 当作密码学文件哈希。
+
+软件新入口默认“读取当前程序并登记版本”，只取 `Application.app` / `Application.crc`，不读取当前 Retain、memory.mem 或车辆参数。文件归档与车辆当前版本更新在同一数据库事务中提交；失配、变化、缺失、磁盘失败均不能覆盖旧当前版本。界面直接展示现场采集版本，历史备份继续单独保存。现场版本不自动成为可下载 userprg；程序镜像恢复及可编辑工程上载仍未验证。
+
+实测程序 SHA256：`43baee87ddd3a5b63f1fc74bd867f144b0cefa1892d769e61608cd3da32beb63`，生成现场版本 `现场-ffe84daf95bd`。原始查询见 `evidence/current-runtime-probe.json`，完整软件流程见 `evidence/current-program-upload.json`。
 
 ## 可重复的离线安装探测
 

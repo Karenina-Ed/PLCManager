@@ -56,8 +56,26 @@ def main():
         raise RuntimeError("冻结应用模拟上载进程失败")
     report["upload_archive"] = str(verified_backup(store, upload))
     report["upload_status"] = "succeeded"
-    if not (executable.parent / "_internal/plc_manager/vendor/ReadOnlyBridge.cs").is_file():
-        raise RuntimeError("冻结应用缺少只读桥接源文件")
+    current = create_upload(store, 2, "mock", "current", "当前版本安装包验收")
+    subprocess.run(
+        [str(executable), "--worker", "--data-dir", str(root), "--upload", current],
+        input=b"{}\n",
+        timeout=40,
+        check=True,
+    )
+    record = store.one("SELECT current_version,current_source,current_observation FROM devices WHERE id=2")
+    if (
+        not record["current_version"].startswith("模拟-")
+        or record["current_source"] != "mock"
+        or record["current_observation"] != current
+    ):
+        raise RuntimeError("冻结程序的当前版本登记失败")
+    verified_backup(store, current)
+    report["current_program_registration"] = record
+    for name in ("gateway_bootstrap.py", "gateway_upload.py"):
+        if not (executable.parent / "_internal/plc_manager/vendor" / name).is_file():
+            raise RuntimeError("冻结应用缺少网关只读脚本：" + name)
+    report["gateway_scripts_packaged"] = True
     Path("docs/evidence/distribution-check.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2), "utf-8"
     )

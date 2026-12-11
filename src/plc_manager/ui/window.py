@@ -207,7 +207,7 @@ class MainWindow(QMainWindow):
         self.timer.timeout.connect(self.tick)
         self.timer.start()
         self.refresh()
-        self.statusBar().showMessage("就绪 · 状态与发布使用模拟器；真实只读上载须单独确认目标")
+        self.statusBar().showMessage("就绪 · 当前程序支持实机只读采集；发布使用模拟器")
 
     def page(self, title, subtitle):
         page = QWidget()
@@ -223,7 +223,7 @@ class MainWindow(QMainWindow):
         layout = self.page(
             "设备与程序，一目了然", "集中管理 OHT PLC 工程，按型号归档，在受控流程中验证每一次发布。"
         )
-        self.overview_cards = cards(layout, ["设备总数", "模拟在线", "待更新设备", "维护隔离"])
+        self.overview_cards = cards(layout, ["设备总数", "模拟在线", "待更新设备", "维护隔离", "现场已采集"])
         panel = QFrame()
         panel.setObjectName("card")
         body = QVBoxLayout(panel)
@@ -248,12 +248,14 @@ class MainWindow(QMainWindow):
         self.recent.doubleClicked.connect(lambda: self.nav.setCurrentRow(4))
 
     def build_devices(self):
-        layout = self.page("设备管理", "AM521 设备台账。状态查询与发布使用模拟器；上载备份可单独选择真实 PLC 只读连接。")
-        self.device_cards = cards(layout, ["设备总数", "模拟在线", "待更新设备", "维护隔离"])
+        layout = self.page(
+            "设备管理", "经 CPE 读取当前程序并登记现场版本；模拟查询与现场采集分别标记。"
+        )
+        self.device_cards = cards(layout, ["设备总数", "模拟在线", "待更新设备", "维护隔离", "现场已采集"])
         actions = QHBoxLayout()
         for text, slot in (
             ("添加设备", self.add_device),
-            ("按 IP 批量添加", self.add_devices_by_ip),
+            ("按 CPE IP 批量添加", self.add_devices_by_ip),
             ("编辑", self.edit_device),
             ("删除", self.delete_devices),
             ("导入 Excel", self.import_devices),
@@ -265,7 +267,7 @@ class MainWindow(QMainWindow):
         layout.addLayout(actions)
         filters = QHBoxLayout()
         self.search = QLineEdit()
-        self.search.setPlaceholderText("搜索设备编号 / IP / 版本")
+        self.search.setPlaceholderText("搜索设备编号 / CPE IP / 版本")
         filters.addWidget(self.search, 2)
         self.filters = {}
         for key, title in (
@@ -279,7 +281,7 @@ class MainWindow(QMainWindow):
             if key == "model":
                 combo.addItems(["AM521"])
             elif key == "status":
-                combo.addItems(["模拟在线", "模拟离线", "未查询", "维护隔离", "待更新"])
+                combo.addItems(["模拟在线", "模拟离线", "现场已读取", "未查询", "维护隔离", "待更新"])
             combo.currentIndexChanged.connect(self.refresh_devices)
             self.filters[key] = combo
             filters.addWidget(combo)
@@ -288,7 +290,7 @@ class MainWindow(QMainWindow):
         self.devices = table(
             [
                 "设备编号",
-                "IP 地址",
+                "CPE IP 地址",
                 "PLC 型号",
                 "项目 / 车间",
                 "当前版本",
@@ -298,7 +300,7 @@ class MainWindow(QMainWindow):
                 "最后更新时间",
             ]
         )
-        for column, width in enumerate([105, 125, 90, 150, 100, 100, 95, 95, 180]):
+        for column, width in enumerate([105, 125, 90, 150, 190, 130, 110, 95, 180]):
             self.devices.setColumnWidth(column, width)
         self.devices.itemDoubleClicked.connect(self.edit_device)
         layout.addWidget(self.devices, 1)
@@ -309,7 +311,7 @@ class MainWindow(QMainWindow):
             lambda: self.selection_label.setText(f"已选 {len(selected_ids(self.devices))} 台")
         )
         footer.addWidget(button("选择待更新", self.select_outdated))
-        footer.addWidget(button("上载程序备份", self.upload_program))
+        footer.addWidget(button("读取当前程序", self.upload_program))
         self.target = QComboBox()
         self.target.setMinimumWidth(145)
         footer.addWidget(self.target)
@@ -319,11 +321,11 @@ class MainWindow(QMainWindow):
         layout.addLayout(footer)
 
     def build_versions(self):
-        layout = self.page("版本仓库", "保留工程、Git 提交与 SHA256；仅支持 AM521 构建产物。上载备份单独保存。")
+        layout = self.page("版本仓库", "工程构建版本与现场采集版本均可追溯；现场程序镜像不能直接作为发布包。")
         actions = QHBoxLayout()
         actions.addWidget(button("归档新版本", self.add_version, True))
         actions.addWidget(button("验证完整性", self.verify_version))
-        actions.addWidget(button("程序上载备份", self.show_backups))
+        actions.addWidget(button("现场版本 / 历史备份", self.show_backups))
         actions.addStretch()
         layout.addLayout(actions)
         self.versions = table(["版本", "兼容型号（声明）", "修改人员", "归档时间", "修改说明", "用途"])
@@ -337,6 +339,19 @@ class MainWindow(QMainWindow):
         self.version_detail.setMaximumHeight(200)
         self.version_detail.setPlaceholderText("选择版本查看工程哈希、Git 提交及每个型号的产物哈希。")
         layout.addWidget(self.version_detail)
+        layout.addWidget(label("现场采集版本 · 双击查看标识、日志并导出", "sectionTitle"))
+        self.observed_versions = table(["现场版本", "来源", "采集设备 / CPE", "采集时间", "操作人"])
+        for column, width in enumerate((200, 100, 260, 180)):
+            self.observed_versions.setColumnWidth(column, width)
+        self.observed_versions.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.observed_versions.setMinimumHeight(145)
+        self.observed_versions.itemDoubleClicked.connect(self.open_observed_version)
+        layout.addWidget(self.observed_versions, 1)
+
+    def open_observed_version(self):
+        ids = selected_ids(self.observed_versions)
+        if ids:
+            BackupHistoryDialog(self.store, self, selected=ids[0]).exec()
 
     def build_publish(self):
         layout = self.page("批量发布", "独立工作进程执行 · 失败保持维护隔离 · 暂停只影响后续任务")
@@ -380,14 +395,14 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.history, 1)
 
     def build_settings(self):
-        layout = self.page("系统设置", "数据保存在本机；真实上载仅提供只读试验入口，真实发布与恢复保持锁定。")
+        layout = self.page("系统设置", "数据保存在本机；当前程序可经网关只读采集，真实发布与恢复保持锁定。")
         panel = QFrame()
         panel.setObjectName("card")
         form = QFormLayout(panel)
         form.setContentsMargins(24, 24, 24, 24)
         form.setSpacing(18)
-        form.addRow("当前环境", label("模拟环境（MockAdapter）", "badge"))
-        form.addRow("生产接口", label("程序上载：只读试验功能 / 下载及恢复：禁止"))
+        form.addRow("当前环境", label("发布：模拟 / 程序采集：模拟或实机只读", "badge"))
+        form.addRow("生产接口", label("当前程序与版本：网关只读 / 下载及恢复：禁止"))
         self.operator = QLineEdit(self.store.setting("operator", ""))
         form.addRow("默认操作人", self.operator)
         path = QLineEdit(str(self.store.root))
@@ -441,6 +456,31 @@ class MainWindow(QMainWindow):
 
     def refresh(self):
         self.refresh_devices()
+        observed = []
+        seen = set()
+        for row in self.store.rows(
+            "SELECT * FROM program_backups WHERE kind='current' AND status='succeeded' ORDER BY created_at DESC"
+        ):
+            current = json.loads(row["metadata"]).get("current_program")
+            if not current:
+                continue
+            key = (current["source"], current["fingerprint"])
+            if key in seen:
+                continue
+            seen.add(key)
+            observed.append(
+                (
+                    row["id"],
+                    (
+                        current["version_name"],
+                        "实机只读" if current["source"] == "plc" else "模拟",
+                        row["device_code"] + " / " + row["ip"],
+                        local_time(row["created_at"]),
+                        row["operator"],
+                    ),
+                )
+            )
+        fill(self.observed_versions, observed)
         versions = self.store.rows("SELECT * FROM versions ORDER BY created_at DESC,rowid DESC")
         chosen = self.target.currentData()
         self.target.clear()
@@ -519,9 +559,10 @@ class MainWindow(QMainWindow):
         devices = self.store.rows("SELECT * FROM devices ORDER BY code")
         numbers = (
             len(devices),
-            sum(d["online"] == 1 for d in devices),
+            sum(d["online"] == 1 and d["current_source"] != "plc" for d in devices),
             sum(bool(d["target_version"]) and d["target_version"] != d["current_version"] for d in devices),
             sum(d["maintenance"] for d in devices),
+            sum(d["current_source"] == "plc" for d in devices),
         )
         for group in (self.device_cards, self.overview_cards):
             for field, value in zip(group, numbers):
@@ -549,8 +590,10 @@ class MainWindow(QMainWindow):
             ):
                 continue
             status = "未查询" if d["online"] is None else ("模拟在线" if d["online"] else "模拟离线")
+            if d["current_source"] == "plc":
+                status = "现场已读取"
             state = self.filters["status"].currentText()
-            if state in ("模拟在线", "模拟离线", "未查询") and status != state:
+            if state in ("模拟在线", "模拟离线", "未查询", "现场已读取") and status != state:
                 continue
             if state == "维护隔离" and not d["maintenance"]:
                 continue
@@ -669,7 +712,9 @@ class MainWindow(QMainWindow):
                 )
                 if input_data is not None:
                     try:
-                        process.stdin.write((json.dumps(input_data, ensure_ascii=False) + "\n").encode("utf-8"))
+                        process.stdin.write(
+                            (json.dumps(input_data, ensure_ascii=False) + "\n").encode("utf-8")
+                        )
                         process.stdin.close()
                     except OSError:
                         self.processes.append(process)
@@ -702,6 +747,7 @@ class MainWindow(QMainWindow):
         dialog = UploadDialog(self.store, device, start, self)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             BackupHistoryDialog(self.store, self, selected=created[0]).exec()
+            self.refresh()
 
     def show_backups(self):
         BackupHistoryDialog(self.store, self).exec()
@@ -721,7 +767,7 @@ class MainWindow(QMainWindow):
         dialog = BatchDeviceDialog(self.service, self)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self.refresh_devices()
-            self.statusBar().showMessage(f"已按 IP 添加 {len(dialog.added_ids)} 台设备；初始状态为未查询")
+            self.statusBar().showMessage(f"已按 CPE IP 添加 {len(dialog.added_ids)} 台设备；初始状态为未查询")
 
     def edit_device(self, *_):
         device = self.guarded(self.one_device)
@@ -770,7 +816,7 @@ class MainWindow(QMainWindow):
                 workbook = Workbook()
                 sheet = workbook.active
                 sheet.title = "设备导入"
-                sheet.append(["设备编号", "IP地址", "PLC型号", "项目", "车间", "独立参数JSON"])
+                sheet.append(["设备编号", "CPE IP地址", "PLC型号", "项目", "车间", "独立参数JSON"])
                 sheet.append(["OHT-001", "192.0.2.1", "AM521", "示例项目", "一车间", '{"车辆编号":1}'])
                 for column in "ABCDEF":
                     sheet.column_dimensions[column].width = 24

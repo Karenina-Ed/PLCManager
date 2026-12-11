@@ -13,6 +13,12 @@
   "worker_tasks": 3,
   "worker_status": "succeeded",
   "vendor_network_access": false,
-  "upload_archive": "I:\\PLCManager\\tmp\\distribution-upload-final1\\program-backups\\c8034d090eb849feb267c99299695c0b\\program.plcbackup.zip",
-  "upload_status": "succeeded"
+  "upload_archive": "I:\\PLCManager\\tmp\\current-program-distribution-check\\program-backups\\2742021b926448c1b5b9cf2fb5e4b1b5\\program.plcbackup.zip",
+  "upload_status": "succeeded",
+  "current_program_registration": {
+    "current_version": "模拟-19ba7af65f08",
+    "current_source": "mock",
+    "current_observation": "90a859927f6c4203bbc102c9d3e7f173"
+  },
+  "gateway_scripts_packaged": true
 }

@@ -75,7 +75,8 @@ def test_vendor_events_archive_identity_and_crc(store, device):
     row = store.one("SELECT * FROM program_backups WHERE id=?", (task,))
     manifest = json.loads(row["metadata"])
     assert manifest["metadata"]["identity"]["model"] == "AM521-0808TP/TN"
-    assert manifest["communication_sha256"] == backups.COMM_SHA
+    assert manifest["gateway_plugin_sha256"] == backups.PLUGIN_SHA
+    assert manifest["route"] == backups.ROUTE
     assert store.one("SELECT current_version,online FROM devices") == {"current_version": "", "online": None}
 
 
@@ -183,6 +184,7 @@ def test_real_upload_requires_target_confirmation(qtbot, store, device, monkeypa
     dialog.accept()
     assert not calls
     dialog.confirm.setChecked(True)
+    dialog.template.setText("test.project")
     dialog.username.setText("测试用户")
     dialog.password.setText("临时密码")
     dialog.accept()

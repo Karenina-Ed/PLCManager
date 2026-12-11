@@ -10,10 +10,17 @@ import zipfile
 import zlib
 from pathlib import Path
 
+from .current_program import validate_current_program
+from .gateway import DEFAULT_IDE, PLUGIN_SHA, ROUTE, run_gateway
 from .service import ensure_idle, sha256
 from .storage import canonical, now
 
-KINDS = {"download": "下载时备份", "online": "在线修改备份", "manual": "已有手动备份"}
+KINDS = {
+    "current": "读取当前程序并登记版本",
+    "download": "历史：下载时备份",
+    "online": "历史：在线修改备份",
+    "manual": "历史：已有手动备份",
+}
 DEFAULT_TOOL = r"C:\Inovance Control\InoProShop\InoProShopTool"
 COMM_SHA = "94953979fd6cb87a5108b5c41231ead6f62f9092d5163d2a8084479c3135c988"
 TOOL_SHA = "af6c2abe6ba956fa09ab8093be5536b152d23f8101864c61ceb17f8b48537d24"
@@ -118,6 +125,8 @@ def create_upload(store, device_id, environment, kind, operator):
         row = db.execute("SELECT * FROM devices WHERE id=?", (device_id,)).fetchone()
         if row is None or row["model"] != "AM521":
             raise ValueError("请选择 AM521 设备")
+        if environment == "mock" and row["current_source"] == "plc":
+            raise ValueError("该设备已有现场当前版本，请使用独立模拟设备")
         ensure_idle(db, device_id)
         identity = uuid.uuid4().hex
         timestamp = now()
@@ -138,6 +147,9 @@ def create_upload(store, device_id, environment, kind, operator):
                 timestamp,
             ),
         )
+        db.execute(
+            "UPDATE program_backups SET metadata=? WHERE id=?", (canonical({"route": ROUTE}), identity)
+        )
     return identity
 
 
@@ -157,6 +169,33 @@ def mock_upload(store, task, folder, receive):
         raise RuntimeError("模拟上载故障；设备参数和版本保持不变")
     runtime = store.one("SELECT * FROM mock_runtime WHERE device_id=?", (task["device_id"],))
     receive({"type": "identity", "model": "AM521", "name": device["code"], "simulated": True})
+    if task["kind"] == "current":
+        code = uuid.uuid5(uuid.NAMESPACE_URL, "mock-code:" + runtime["version"])
+        data = uuid.uuid5(uuid.NAMESPACE_URL, "mock-data:" + runtime["version"])
+        state = {"application": "Application", "state": "run", "code_guid": str(code), "data_guid": str(data)}
+        contents = [
+            b"\x81\x01\xd4\x00\x70\x8c\x80\x00Application\x00\x71\xa0\x80\x00"
+            + code.bytes_le
+            + data.bytes_le
+            + b"MOCK ONLY",
+            b"MOCK ONLY CRC",
+        ]
+        receive({"type": "files", "count": 2})
+        for index, (name, content) in enumerate(zip(("Application.app", "Application.crc"), contents)):
+            path = folder / f"{index:03}.bin"
+            path.write_bytes(content)
+            receive(
+                {
+                    "type": "file",
+                    "index": index,
+                    "remote": "PlcLogic/Application/" + name,
+                    "size": len(content),
+                    "crc32": zlib.crc32(content),
+                }
+            )
+        receive({"type": "runtime", "before": state, "after": state.copy()})
+        receive({"type": "complete"})
+        return
     receive({"type": "backups", "description": "仅模拟数据，不是有效 PLC 程序"})
     content = canonical(
         {"mock_only": True, "version": runtime["version"], "parameters": json.loads(runtime["parameters"])}
@@ -191,7 +230,9 @@ def run_upload(store, identity, credentials=None, *, vendor_runner=None):
                 raise ValueError("上载任务状态不允许启动，请新建任务")
         folder = store.root / "program-backups" / identity
         metadata, files = {}, []
+        route = json.loads(task["metadata"]).get("route")
         expected_count = None
+        committed = False
 
         def receive(data):
             nonlocal expected_count
@@ -214,12 +255,23 @@ def run_upload(store, identity, credentials=None, *, vendor_runner=None):
                     raise ValueError("上载文件序号无效")
                 path = folder / f"{index:03}.bin"
                 content = path.read_bytes()
-                if len(content) != data["size"] or zlib.crc32(content) != data["crc32"]:
+                if "sha256" in data:
+                    if (
+                        len(content) != data["size"]
+                        or sha256(path) != data["sha256"]
+                        or data.get("verification") != "double-read-sha256"
+                    ):
+                        raise ValueError("上载文件长度或双重读取 SHA256 校验失败")
+                elif len(content) != data["size"] or zlib.crc32(content) != data["crc32"]:
                     raise ValueError("上载文件长度或 CRC32 校验失败")
                 files.append({**data, "path": path.name, "sha256": sha256(path)})
                 log_upload(
-                    store, identity, f"文件 {index + 1} 已通过 CRC32 和 SHA256 校验，共 {len(content)} 字节"
+                    store, identity, f"文件 {index + 1} 已通过完整性及 SHA256 校验，共 {len(content)} 字节"
                 )
+            elif kind == "message":
+                log_upload(store, identity, data["message"])
+            elif kind == "runtime":
+                metadata["runtime"] = data
             elif kind == "progress":
                 log_upload(store, identity, f"正在读取文件 {data['index'] + 1}：{data['bytes']} 字节")
 
@@ -241,15 +293,19 @@ def run_upload(store, identity, credentials=None, *, vendor_runner=None):
             if task["environment"] == "mock":
                 mock_upload(store, task, folder, receive)
             elif task["environment"] == "production_readonly":
-                runner = vendor_runner or run_vendor
+                if route != ROUTE:
+                    raise ValueError("旧任务未确认 CPE 网关通道，请核对设备 CPE IP 后重新上载")
+                runner = vendor_runner or run_gateway
                 runner(
                     store.root,
-                    store.setting("inopro_tool_dir", DEFAULT_TOOL),
+                    store.setting("inopro_ide_path", DEFAULT_IDE),
                     {
                         "mode": "upload",
                         "ip": task["ip"],
                         "kind": task["kind"],
                         "output": str(folder),
+                        "route": route,
+                        "template": store.setting("inopro_gateway_template"),
                         "username": (credentials or {}).get("username", ""),
                         "password": (credentials or {}).get("password", ""),
                     },
@@ -261,6 +317,18 @@ def run_upload(store, identity, credentials=None, *, vendor_runner=None):
                 raise ValueError("备份文件不完整，拒绝归档")
             if not sum(item["size"] for item in files):
                 raise ValueError("备份文件均为空，拒绝归档")
+            current = None
+            if task["kind"] == "current":
+                if "runtime" not in metadata:
+                    raise ValueError("没有实机运行标识，不能登记当前版本")
+                current = validate_current_program(
+                    metadata["runtime"], files, folder, simulated=task["environment"] == "mock"
+                )
+                # 当前程序仅允许两个已核对的固定文件名，导出后可直接识别文件用途。
+                for item in files:
+                    original = folder / item["path"]
+                    item["path"] = Path(item["remote"]).name
+                    original.rename(folder / item["path"])
             manifest = {
                 "format": "plc-manager-backup-v1",
                 "id": identity,
@@ -272,10 +340,16 @@ def run_upload(store, identity, credentials=None, *, vendor_runner=None):
                 "kind": task["kind"],
                 "operator": task["operator"],
                 "warning": "PLC 已有备份，不保证等于当前运行程序；不是可编辑工程或可直接发布的 userprg",
-                "communication_sha256": COMM_SHA if task["environment"] == "production_readonly" else "",
+                "route": route,
+                "gateway_plugin_sha256": PLUGIN_SHA if task["environment"] == "production_readonly" else "",
                 "metadata": metadata,
                 "files": files,
+                "current_program": current,
             }
+            if current:
+                manifest["warning"] = (
+                    "采集时当前程序镜像；运行标识与应用文件头已核对。不是可编辑工程或已验证可发布的 userprg。"
+                )
             pending = folder / "backup.partial"
             with zipfile.ZipFile(pending, "w", zipfile.ZIP_DEFLATED) as archive:
                 archive.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
@@ -296,11 +370,39 @@ def run_upload(store, identity, credentials=None, *, vendor_runner=None):
                         identity,
                     ),
                 )
+                if current:
+                    changed = db.execute(
+                        "UPDATE devices SET current_version=?,current_source=?,current_observation=?,current_fingerprint=?,online=1,updated_at=? "
+                        "WHERE id=? AND ip=? AND model=? AND code=?",
+                        (
+                            current["version_name"],
+                            current["source"],
+                            identity,
+                            current["fingerprint"],
+                            now(),
+                            task["device_id"],
+                            task["ip"],
+                            task["model"],
+                            task["device_code"],
+                        ),
+                    ).rowcount
+                    if changed != 1:
+                        raise ValueError("设备身份已改变，未登记当前版本")
+            committed = True
             for item in files:
                 (folder / item["path"]).unlink()
-            log_upload(store, identity, "上载完成，本地备份已归档；设备运行版本及独立参数未修改")
+            log_upload(
+                store,
+                identity,
+                ("当前程序已归档并登记版本：" + current["version_name"])
+                if current
+                else "历史备份已归档；未改变设备当前版本",
+            )
             return True
         except Exception as exc:
+            if committed:
+                # 归档和当前版本已在同一事务中提交；清理失败不能改写已完成结果。
+                return True
             message = str(exc)
             for value in (credentials or {}).values():
                 if value:

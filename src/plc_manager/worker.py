@@ -220,6 +220,12 @@ def query_devices(store, ids, delay=0.12):
     with worker_lock(store.root):
         for device_id in ids:
             device = store.one("SELECT * FROM devices WHERE id=?", (device_id,))
+            if device["current_source"] == "plc":
+                with store.connect() as db:
+                    event(
+                        db, None, None, f"跳过现场设备 {device['code']}：模拟回读不能覆盖现场当前版本", "WARN"
+                    )
+                continue
             if device["model"] != "AM521":
                 with store.connect() as db:
                     event(db, None, None, f"跳过旧型号记录 {device['code']}：仅支持 AM521", "WARN")

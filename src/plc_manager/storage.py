@@ -90,10 +90,18 @@ class Store:
         with self.connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, 1, 2):
+            if version not in (0, 1, 2, 3):
                 raise ValueError("数据库版本不受支持，请使用匹配的软件版本")
             db.executescript(SCHEMA)
-            db.execute("PRAGMA user_version=2")
+            columns = {row[1] for row in db.execute("PRAGMA table_info(devices)")}
+            for name, default in (
+                ("current_source", "mock"),
+                ("current_observation", ""),
+                ("current_fingerprint", ""),
+            ):
+                if name not in columns:
+                    db.execute(f"ALTER TABLE devices ADD COLUMN {name} TEXT NOT NULL DEFAULT '{default}'")
+            db.execute("PRAGMA user_version=3")
 
     @contextmanager
     def connect(self):
