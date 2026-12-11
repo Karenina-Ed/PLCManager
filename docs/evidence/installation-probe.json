@@ -1,0 +1,141 @@
+{
+  "generated_at": "2026-12-11T02:08:57.514594+00:00",
+  "mode": "offline-files-only",
+  "plc_network_access": false,
+  "vendor_executable_started": false,
+  "production_ready": false,
+  "files": [
+    {
+      "path": "C:\\Inovance Control\\InoProShop\\InoProShopTool\\InoProShopTool.exe",
+      "exists": true,
+      "size": 1145856,
+      "sha256": "af6c2abe6ba956fa09ab8093be5536b152d23f8101864c61ceb17f8b48537d24",
+      "file_version": "1.3.130.5",
+      "unverified_static_hints": [
+        "|*.userprg"
+      ]
+    },
+    {
+      "path": "C:\\Inovance Control\\InoProShop\\InoProShopTool\\zh-CHS\\Tool Manual.pdf",
+      "exists": true,
+      "size": 1256685,
+      "sha256": "b44928b2085ee12b590730dd35688b5e46bf19ec7edf7be0b28e79e51775d620"
+    },
+    {
+      "path": "C:\\Inovance Control\\InoProShop\\CODESYS\\Common\\InoProShop.exe",
+      "exists": true,
+      "size": 1057280,
+      "sha256": "e44173fe6f3a06718a4e48840777507852cc38ac4f5f0eb3dfb6d66f62bc1582",
+      "file_version": "1.9.1.6",
+      "unverified_static_hints": [
+        "CommandLine"
+      ]
+    },
+    {
+      "path": "C:\\Inovance Control\\InoProShop\\CODESYS\\Common\\ScriptEngine.dll",
+      "exists": true,
+      "size": 324912,
+      "sha256": "e246800601521bf4382e9618f7ef6c9ee51817099a9c664d45a8227134251475",
+      "file_version": "3.5.11.1",
+      "unverified_static_hints": []
+    },
+    {
+      "path": "C:\\Inovance Control\\InoProShop\\CODESYS\\Online Help\\ScriptEngine.chm",
+      "exists": true,
+      "size": 1525811,
+      "sha256": "cbd1577977333a8cea8a143389826e8f93f6f06a32a4d3a3d054d1633f8e7483"
+    },
+    {
+      "path": "C:\\Inovance Control\\InoProShop\\CODESYS\\Profiles\\InoProShop(V1.9.1.6).profile",
+      "exists": true,
+      "size": 13402,
+      "sha256": "8d19148ac8955435f1fc81422f6b1ce35c16e8ab89332aa52c8c68c9325d3361"
+    },
+    {
+      "path": "C:\\Inovance Control\\InoProShop\\CODESYS\\PlugIns\\16c29ebf-40a2-4a16-91b5-b15f8c6247ab\\4.2.0.0\\ScriptDriverSoftMotion.plugin.dll",
+      "exists": true,
+      "size": 7680,
+      "sha256": "02e5114dcad9347c81b43bb1d7088708c2d331c9bc1291b59a60b65e579050fb",
+      "file_version": "4.2.0.0",
+      "unverified_static_hints": []
+    },
+    {
+      "path": "C:\\Inovance Control\\InoProShop\\CODESYS\\PlugIns\\30979db2-a205-4067-80b1-c99b1c3dfbf3\\3.5.11.0\\ScriptDriverOnline.plugin.dll",
+      "exists": true,
+      "size": 84808,
+      "sha256": "dcb63d8e16c56d672a8363a44aa9755a35c804405813816dcaa41e34c01be9ff",
+      "file_version": "3.5.11.0",
+      "unverified_static_hints": []
+    },
+    {
+      "path": "C:\\Inovance Control\\InoProShop\\CODESYS\\PlugIns\\5f1b495e-ddb5-4118-96f9-987784f0f277\\1.9.1.6\\ScriptDriverOnline.plugin.dll",
+      "exists": true,
+      "size": 83456,
+      "sha256": "85d9845cf404dd938824588c055371cd500a8da4cda4538d6b224191cd7ecd57",
+      "file_version": "1.9.1.6",
+      "unverified_static_hints": []
+    },
+    {
+      "path": "C:\\Inovance Control\\InoProShop\\CODESYS\\PlugIns\\7a807e44-1a24-49f1-9799-154dd253ac8e\\3.5.11.0\\ScriptDriverDeviceObject.plugin.dll",
+      "exists": true,
+      "size": 101712,
+      "sha256": "2b6b8793942823698cd4ec35766bccaa7d6dbde1630713e821e268356d14ea27",
+      "file_version": "3.5.11.0",
+      "unverified_static_hints": []
+    },
+    {
+      "path": "C:\\Inovance Control\\InoProShop\\CODESYS\\PlugIns\\80717d89-16cc-4c0e-b0a2-8960d14e6de7\\3.5.11.0\\ScriptDriverSymbolConfigObject.plugin.dll",
+      "exists": true,
+      "size": 43872,
+      "sha256": "df2a603da3624940a906ceb67e62e0f0ea7561771d1df65d9fcb0d3309fd74e3",
+      "file_version": "3.5.11.0",
+      "unverified_static_hints": []
+    },
+    {
+      "path": "C:\\Inovance Control\\InoProShop\\CODESYS\\PlugIns\\88b8f003-7842-43cf-9635-79db56e614df\\3.5.11.0\\ScriptDriverLibManObject.plugin.dll",
+      "exists": true,
+      "size": 45904,
+      "sha256": "b624849581c8c40cfe9dbd2d7387fc058edd7870a1f42827c12cf723fe8f526c",
+      "file_version": "3.5.11.0",
+      "unverified_static_hints": []
+    },
+    {
+      "path": "C:\\Inovance Control\\InoProShop\\CODESYS\\PlugIns\\9fcfbd1c-b152-4bd8-8bc2-9773bb566084\\3.5.11.0\\ScriptDriverProjects.plugin.dll",
+      "exists": true,
+      "size": 174408,
+      "sha256": "3f2472c176f082477ecd8c940d0daffe2436a62ebfafc84d8812661ef605a143",
+      "file_version": "3.5.11.0",
+      "unverified_static_hints": []
+    },
+    {
+      "path": "C:\\Inovance Control\\InoProShop\\CODESYS\\PlugIns\\a9ac277e-1e42-4d3a-975a-34ef7a0779ef\\3.5.11.0\\ScriptDriverVisuRelated.plugin.dll",
+      "exists": true,
+      "size": 44368,
+      "sha256": "f61dac01425a5355131eeb57a20a732d1dfcdd10b13db3c4a3047d9a1dddeaa8",
+      "file_version": "3.5.11.0",
+      "unverified_static_hints": []
+    },
+    {
+      "path": "C:\\Inovance Control\\InoProShop\\CODESYS\\PlugIns\\b78ea415-7479-4a4b-bd0f-0d4f7d10cfad\\3.5.11.0\\ScriptDriverApplicationComposer.plugin.dll",
+      "exists": true,
+      "size": 78176,
+      "sha256": "65441aa8ca674269c03a9722ca325dd011ed60d46566dc96066df95c5e826e49",
+      "file_version": "3.5.11.0",
+      "unverified_static_hints": []
+    },
+    {
+      "path": "C:\\Inovance Control\\InoProShop\\CODESYS\\PlugIns\\d55b2d52-0f1c-4eda-a109-ec19a2544978\\3.5.11.0\\ScriptDriverSystem.plugin.dll",
+      "exists": true,
+      "size": 123720,
+      "sha256": "1f8f85d0c7493c7218cb16b8bac6bff3d58e03518198c7fa60dcfcfaeaa7597c",
+      "file_version": "3.5.11.0",
+      "unverified_static_hints": []
+    }
+  ],
+  "package": null,
+  "limitations": [
+    "静态字符串不代表公开或可用的命令行接口",
+    "脚本组件存在不代表支持下载或参数备份",
+    "未验证 AM521/AM522 在线身份、下载握手、重启、运行版本、参数区保留"
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "environment": "mock",
+  "pages": 6,
+  "frozen": true,
+  "worker_tasks": 3,
+  "worker_status": "succeeded",
+  "vendor_network_access": false
+}

@@ -1,0 +1,244 @@
+"""独立 PLC 工作进程：串行发布，不提供强制中断下载入口。"""
+
+import argparse
+import json
+import os
+from contextlib import contextmanager
+
+from .adapters import make_adapter
+from .service import ACTIVE, Service, payload_sha
+from .storage import Store, canonical, event, now
+
+LABELS = {
+    "preflight": "预检查",
+    "backing_up": "备份独立参数",
+    "downloading": "下载模拟程序",
+    "verifying": "回读版本与参数",
+    "succeeded": "成功",
+    "failed": "失败，保持维护隔离",
+}
+
+
+@contextmanager
+def worker_lock(root):
+    path = root / "worker.lock"
+    with path.open("a+b") as stream:
+        stream.seek(0)
+        if not stream.read(1):
+            stream.write(b"0")
+            stream.flush()
+        stream.seek(0)
+        if os.name == "nt":
+            import msvcrt
+
+            msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            yield
+        finally:
+            stream.seek(0)
+            if os.name == "nt":
+                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+
+
+def recover(store):
+    """仅在工作进程锁可获取时恢复；失联下载结果一律视为未知。"""
+    try:
+        with worker_lock(store.root):
+            with store.connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                tasks = db.execute(
+                    "SELECT * FROM tasks WHERE status IN ('preflight','backing_up','downloading','verifying')"
+                ).fetchall()
+                for task in tasks:
+                    db.execute(
+                        "UPDATE tasks SET status='unknown',error=?,updated_at=? WHERE id=?",
+                        ("工作进程异常退出，实际结果未知；禁止自动重试", now(), task["id"]),
+                    )
+                    db.execute("UPDATE devices SET maintenance=1 WHERE id=?", (task["device_id"],))
+                    event(db, task["batch_id"], task["id"], "异常恢复：结果未知，保留隔离", "ERROR")
+                db.execute(
+                    "UPDATE batches SET status='paused',pause_requested=1 "
+                    "WHERE status IN ('queued','running','pausing')"
+                )
+            return True
+    except OSError:
+        return False
+
+
+def transition(store, task, state, error=""):
+    with store.connect() as db:
+        old = db.execute("SELECT status FROM tasks WHERE id=?", (task["id"],)).fetchone()[0]
+        allowed = {
+            "preflight": {"waiting"},
+            "backing_up": {"preflight"},
+            "downloading": {"backing_up"},
+            "verifying": {"downloading"},
+            "succeeded": {"verifying"},
+            "failed": set(ACTIVE),
+        }
+        if old not in allowed[state]:
+            raise ValueError(f"非法任务状态转换：{old} → {state}")
+        db.execute(
+            "UPDATE tasks SET status=?,error=?,updated_at=? WHERE id=?", (state, error, now(), task["id"])
+        )
+        event(
+            db,
+            task["batch_id"],
+            task["id"],
+            task["device_code"] + " · " + LABELS[state] + ("：" + error if error else ""),
+            "ERROR" if state == "failed" else "INFO",
+        )
+
+
+def execute_task(store, task, batch, delay):
+    service = Service(store)
+    try:
+        device = store.one("SELECT * FROM devices WHERE id=?", (task["device_id"],))
+        if device["code"] != task["device_code"] or any(device[key] != task[key] for key in ("ip", "model")):
+            raise ValueError("设备身份发生变化，拒绝执行")
+        if device["parameters"] != task["expected_parameters"]:
+            raise ValueError("独立参数基线发生变化，拒绝执行")
+        artifact = service.verified_artifact(batch["version_id"], task["model"])
+        if artifact["sha256"] != task["artifact_sha"]:
+            raise ValueError("产物与已确认计划不一致")
+        adapter = make_adapter(batch["environment"], store, device, delay)
+        before = adapter.query()
+        if canonical(json.loads(before["parameters"])) != task["expected_parameters"]:
+            raise ValueError("设备参数与受保护基线不一致，禁止下载")
+        with store.connect() as db:
+            db.execute(
+                "UPDATE devices SET online=1,current_version=?,updated_at=? WHERE id=?",
+                (before["version"], now(), device["id"]),
+            )
+            db.execute("UPDATE tasks SET previous_version=? WHERE id=?", (before["version"], task["id"]))
+        transition(store, task, "backing_up")
+        backup = adapter.backup_parameters()
+        with store.connect() as db:
+            db.execute(
+                "INSERT INTO parameter_backups VALUES (?,?,?,?)",
+                (task["id"], canonical(backup), payload_sha(backup), now()),
+            )
+        transition(store, task, "downloading")
+        # 下载前再次验证，避免预检查后产物被改变。
+        service.verified_artifact(batch["version_id"], task["model"])
+        adapter.download(batch["version_name"], store.root / artifact["path"])
+        transition(store, task, "verifying")
+        result = adapter.verify()
+        if result["version"] != batch["version_name"]:
+            raise ValueError("版本回读与目标不一致")
+        if payload_sha(json.loads(result["parameters"])) != payload_sha(backup):
+            raise ValueError("独立参数校验失败，保留备份和维护隔离")
+        # 成功状态、台账版本和解除隔离必须原子提交。
+        with store.connect() as db:
+            db.execute(
+                "UPDATE devices SET current_version=?,maintenance=0,online=1,updated_at=? WHERE id=?",
+                (result["version"], now(), device["id"]),
+            )
+            db.execute(
+                "UPDATE tasks SET status='succeeded',updated_at=? WHERE id=? AND status='verifying'",
+                (now(), task["id"]),
+            )
+            event(db, task["batch_id"], task["id"], task["device_code"] + " · 成功，版本和参数回读一致")
+        return True
+    except Exception as exc:
+        transition(store, task, "failed", str(exc))
+        with store.connect() as db:
+            db.execute(
+                "UPDATE devices SET maintenance=1,online=NULL,updated_at=? WHERE id=?",
+                (now(), task["device_id"]),
+            )
+        return False
+
+
+def run_batch(store, batch_id, delay=0.12):
+    with worker_lock(store.root):
+        batch = store.one(
+            "SELECT b.*,v.name AS version_name FROM batches b JOIN versions v ON v.id=b.version_id "
+            "WHERE b.id=?",
+            (batch_id,),
+        )
+        if batch["environment"] != "mock":
+            raise RuntimeError("生产发布未开放")
+        with store.connect() as db:
+            if (
+                db.execute(
+                    "UPDATE batches SET status='running' WHERE id=? AND status IN ('queued','pausing')",
+                    (batch_id,),
+                ).rowcount
+                != 1
+            ):
+                raise ValueError("批次状态不允许启动")
+            event(db, batch_id, None, f"模拟工作进程启动，PID={os.getpid()}")
+        while True:
+            # 暂停判断和领取任务由同一个事务串行化；暂停不撤销已领取的任务。
+            with store.connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                current = db.execute("SELECT * FROM batches WHERE id=?", (batch_id,)).fetchone()
+                task = db.execute(
+                    "SELECT * FROM tasks WHERE batch_id=? AND status='waiting' ORDER BY id LIMIT 1",
+                    (batch_id,),
+                ).fetchone()
+                if task is None:
+                    errors = db.execute(
+                        "SELECT 1 FROM tasks WHERE batch_id=? AND status!='succeeded'", (batch_id,)
+                    ).fetchone()
+                    db.execute(
+                        "UPDATE batches SET status=? WHERE id=?",
+                        ("completed_errors" if errors else "completed", batch_id),
+                    )
+                    event(db, batch_id, None, "模拟批次结束")
+                    return
+                if current["pause_requested"]:
+                    db.execute("UPDATE batches SET status='paused' WHERE id=?", (batch_id,))
+                    event(db, batch_id, None, "当前任务已安全结束，后续任务已暂停")
+                    return
+                task = dict(task)
+                db.execute("UPDATE tasks SET status='preflight',updated_at=? WHERE id=?", (now(), task["id"]))
+                db.execute("UPDATE devices SET maintenance=1 WHERE id=?", (task["device_id"],))
+                event(db, batch_id, task["id"], task["device_code"] + " · 预检查，已进入维护隔离")
+            succeeded = execute_task(store, task, batch, delay)
+            if not succeeded:
+                with store.connect() as db:
+                    db.execute("UPDATE batches SET pause_requested=1 WHERE id=?", (batch_id,))
+                    event(db, batch_id, task["id"], "失败后自动暂停后续任务，等待人工处理", "WARN")
+
+
+def query_devices(store, ids, delay=0.12):
+    with worker_lock(store.root):
+        for device_id in ids:
+            device = store.one("SELECT * FROM devices WHERE id=?", (device_id,))
+            try:
+                runtime = make_adapter("mock", store, device, delay).query()
+                with store.connect() as db:
+                    db.execute(
+                        "UPDATE devices SET current_version=?,online=1,updated_at=? WHERE id=?",
+                        (runtime["version"], now(), device_id),
+                    )
+                    event(db, None, None, f"模拟回读 {device['code']}：{runtime['version'] or '未安装'}")
+            except Exception as exc:
+                with store.connect() as db:
+                    db.execute("UPDATE devices SET online=0,updated_at=? WHERE id=?", (now(), device_id))
+                    event(db, None, None, f"模拟回读 {device['code']} 失败：{exc}", "WARN")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--data-dir", required=True)
+    parser.add_argument("--batch")
+    parser.add_argument("--query", nargs="*", type=int)
+    args = parser.parse_args(argv)
+    store = Store(args.data_dir)
+    if args.batch:
+        run_batch(store, args.batch)
+    elif args.query:
+        query_devices(store, args.query)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,51 @@
+"""验证冻结 EXE 的 GUI 和独立模拟工作进程，不连接 PLC。"""
+
+import argparse
+import json
+import os
+import subprocess
+from pathlib import Path
+
+from plc_manager.demo import seed
+from plc_manager.service import Service
+from plc_manager.storage import Store
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--exe", type=Path, default=Path("dist/PLCManager/PLCManager.exe"))
+    parser.add_argument("--data-dir", type=Path, default=Path("tmp/distribution-check"))
+    args = parser.parse_args()
+    root = args.data_dir.resolve()
+    store = Store(root)
+    if store.rows("SELECT id FROM devices"):
+        raise ValueError("安装包验收需要新的隔离数据目录")
+    seed(store, count=3)
+    executable = args.exe.resolve()
+    env = dict(os.environ)
+    env.pop("QT_QPA_PLATFORM", None)
+    gui = subprocess.run([str(executable), "--data-dir", str(root), "--smoke-test"], env=env, timeout=40)
+    if gui.returncode != 0:
+        raise RuntimeError("冻结应用 GUI 启动失败")
+    report = json.loads((root / "smoke-report.json").read_text("utf-8"))
+    if report["pages"] != 6 or not report["frozen"]:
+        raise RuntimeError("冻结应用页面检查失败")
+    version = store.one("SELECT id FROM versions ORDER BY rowid DESC LIMIT 1")["id"]
+    batch = Service(store).create_batch([1, 2, 3], version, "安装包验收")
+    worker = subprocess.run(
+        [str(executable), "--worker", "--data-dir", str(root), "--batch", batch], timeout=40
+    )
+    if worker.returncode != 0:
+        raise RuntimeError("冻结应用工作进程失败")
+    statuses = store.rows("SELECT status FROM tasks")
+    if any(task["status"] != "succeeded" for task in statuses):
+        raise RuntimeError("冻结应用模拟发布未全部成功")
+    report.update(worker_tasks=len(statuses), worker_status="succeeded", vendor_network_access=False)
+    Path("docs/evidence/distribution-check.json").write_text(
+        json.dumps(report, ensure_ascii=False, indent=2), "utf-8"
+    )
+    print("冻结应用验收通过：六页 GUI、三台模拟发布、参数回读校验。")
+
+
+if __name__ == "__main__":
+    main()
