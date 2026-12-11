@@ -6,6 +6,7 @@ import os
 import subprocess
 from pathlib import Path
 
+from plc_manager.backups import create_upload, verified_backup
 from plc_manager.demo import seed
 from plc_manager.service import Service
 from plc_manager.storage import Store
@@ -34,6 +35,8 @@ def main():
         raise RuntimeError("冻结应用按 IP 批量添加界面检查失败")
     if not report.get("device_error_keeps_form") or not report.get("device_retry_saved"):
         raise RuntimeError("冻结应用校验失败后的表单保留或再次保存检查失败")
+    if not report.get("upload_defaults_mock") or report.get("supported_models") != ["AM521"]:
+        raise RuntimeError("冻结应用上载入口或 AM521 单型号限制检查失败")
     version = store.one("SELECT id FROM versions ORDER BY rowid DESC LIMIT 1")["id"]
     batch = Service(store).create_batch([1, 2, 3], version, "安装包验收")
     worker = subprocess.run(
@@ -45,10 +48,20 @@ def main():
     if any(task["status"] != "succeeded" for task in statuses):
         raise RuntimeError("冻结应用模拟发布未全部成功")
     report.update(worker_tasks=len(statuses), worker_status="succeeded", vendor_network_access=False)
+    upload = create_upload(store, 1, "mock", "download", "安装包验收")
+    upload_worker = subprocess.run(
+        [str(executable), "--worker", "--data-dir", str(root), "--upload", upload], input=b"{}\n", timeout=40
+    )
+    if upload_worker.returncode != 0:
+        raise RuntimeError("冻结应用模拟上载进程失败")
+    report["upload_archive"] = str(verified_backup(store, upload))
+    report["upload_status"] = "succeeded"
+    if not (executable.parent / "_internal/plc_manager/vendor/ReadOnlyBridge.cs").is_file():
+        raise RuntimeError("冻结应用缺少只读桥接源文件")
     Path("docs/evidence/distribution-check.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2), "utf-8"
     )
-    print("冻结应用验收通过：六页 GUI、三台模拟发布、参数回读校验。")
+    print("冻结应用验收通过：六页 GUI、三台 AM521 模拟发布、模拟上载及备份校验。")
 
 
 if __name__ == "__main__":

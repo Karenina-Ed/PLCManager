@@ -1,0 +1,27 @@
+{
+  "error": "Traceback (most recent call last):\n  File \"I:\\PLCManager\\tmp\\probe_screenshot_node_ui.py\", line 26, in <module>\n    project.add(\"ProbeDevice\", 4102, \"10F4 0051\", \"3.5.11.50\", None)\nSystemError: 未找到设备描述，因为以下参数错误：设备ID =“10F4 0051”\n", 
+  "node": "0000", 
+  "gateway": "10.10.70.144:1217", 
+  "plc_from_screenshot": "192.168.1.88", 
+  "plc_write_operations": [], 
+  "dotnet_error": "System.InvalidOperationException: 未找到设备描述，因为以下参数错误：设备ID =“10F4 0051”\r\n   在 _3S.CoDeSys.ScriptDriverDeviceObject.Common.CheckDeviceIdentification(Int32 iDeviceType, String stDeviceID, String stModuleID, String stDeviceVersion, String& stFoundVersion, IDeviceIdentification parentId)\r\n   在 _3S.CoDeSys.ScriptDriverDeviceObject.ScriptProjectDeviceExtension.add(String stName, Int32 iType, String stId, String stVersion, String stModuleId)\r\n   在 Microsoft.Scripting.Interpreter.ActionCallInstruction`6.Run(InterpretedFrame frame)\r\n   在 Microsoft.Scripting.Interpreter.Interpreter.Run(InterpretedFrame frame)\r\n   在 Microsoft.Scripting.Interpreter.LightLambda.Run8[T0,T1,T2,T3,T4,T5,T6,T7,TRet](T0 arg0, T1 arg1, T2 arg2, T3 arg3, T4 arg4, T5 arg5, T6 arg6, T7 arg7)\r\n   在 System.Dynamic.UpdateDelegates.UpdateAndExecute7[T0,T1,T2,T3,T4,T5,T6,TRet](CallSite site, T0 arg0, T1 arg1, T2 arg2, T3 arg3, T4 arg4, T5 arg5, T6 arg6)\r\n   在 Microsoft.Scripting.Interpreter.DynamicInstruction`8.Run(InterpretedFrame frame)\r\n   在 Microsoft.Scripting.Interpreter.Interpreter.Run(InterpretedFrame frame)", 
+  "steps": [
+    {
+      "step": "读取已配置网关", 
+      "time_local": "2026-12-11 12:52:20.291000"
+    }, 
+    {
+      "step": "创建独立本地临时工程", 
+      "time_local": "2026-12-11 12:52:20.556000"
+    }, 
+    {
+      "step": "添加本地 AM521 设备描述，不下载到 PLC", 
+      "time_local": "2026-12-11 12:52:22.928000"
+    }, 
+    {
+      "step": "测试结束", 
+      "time_local": "2026-12-11 12:52:23.139000"
+    }
+  ], 
+  "result": "failed"
+}

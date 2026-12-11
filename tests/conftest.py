@@ -33,7 +33,7 @@ def version(service, tmp_path):
     source = tmp_path / "source.project"
     source.write_text("模拟工程", "utf-8")
     artifacts = {}
-    for model in ("AM521", "AM522"):
+    for model in ("AM521",):
         path = tmp_path / (model + ".userprg")
         path.write_text("模拟产物 " + model, "utf-8")
         artifacts[model] = path

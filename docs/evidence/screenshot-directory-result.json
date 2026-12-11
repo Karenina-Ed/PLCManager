@@ -1,0 +1,36 @@
+{
+  "error": "Traceback (most recent call last):\n  File \"I:\\PLCManager\\tmp\\probe_screenshot_directory.py\", line 54, in <module>\n    raise ValueError(\"ç®å½åªè¯»æ¥è¯¢è¶æ¶\")\nValueError: 目录只读查询超时\n", 
+  "directory_service_type": "Inovance.InoPro.InoOnlineManager.DirectoryFunctionService", 
+  "gateway": "10.10.70.144:1217", 
+  "online_device_type": "Inovance.InoPro.InoOnlineManager.OnlineDevice", 
+  "plc_write_operations": [], 
+  "result": "failed", 
+  "device_connected": true, 
+  "dotnet_error": "IronPython.Runtime.Exceptions.ValueErrorException: 目录只读查询超时", 
+  "project_device": {
+    "simulation": false, 
+    "name": "AM521-0808TP/TN", 
+    "id": "10f4 0051", 
+    "version": "3.5.11.50"
+  }, 
+  "steps": [
+    {
+      "step": "打开隔离工程副本，不保存或修改工程", 
+      "time_utc": "2026-12-11T04:56:49.337000Z"
+    }, 
+    {
+      "step": "已核对截图连接参数，建立设备级连接；不登录应用、不下载", 
+      "time_utc": "2026-12-11T04:56:59.353000Z"
+    }, 
+    {
+      "step": "设备连接完成，读取根目录", 
+      "time_utc": "2026-12-11T04:57:00.012000Z"
+    }, 
+    {
+      "step": "测试结束，关闭本次独立探测进程", 
+      "time_utc": "2026-12-11T04:57:15.603000Z"
+    }
+  ], 
+  "plc": "192.168.1.88", 
+  "node": "0000"
+}

@@ -1,0 +1,18 @@
+{
+  "time": "2026-12-11T12:49:39.933317+08:00",
+  "gateway": "10.10.70.144",
+  "port": 1217,
+  "plc_from_screenshot": "192.168.1.88",
+  "node_from_screenshot": "0000",
+  "operation": "仅检查 TCP 连接，不发送 PLC 程序或控制命令",
+  "result": "connected",
+  "local_endpoint": [
+    "10.10.38.205",
+    57934
+  ],
+  "remote_endpoint": [
+    "10.10.70.144",
+    1217
+  ],
+  "elapsed_seconds": 0.047
+}

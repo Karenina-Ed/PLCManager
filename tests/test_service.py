@@ -27,6 +27,7 @@ def test_device_persistence_and_unique_ip(store, service, device):
         {"ip": "0.0.0.0"},
         {"ip": "224.0.0.1"},
         {"model": "AM600"},
+        {"model": "AM522"},
         {"parameters": "[]"},
         {"code": ""},
     ],
@@ -44,7 +45,7 @@ def test_excel_import_is_atomic(service, store, tmp_path):
     sheet = workbook.active
     sheet.append(["设备编号", "IP地址", "PLC型号", "项目", "车间", "独立参数JSON"])
     sheet.append(["车1", "192.0.2.1", "AM521", "P", "W", '{"编号":1}'])
-    sheet.append(["车2", "192.0.2.1", "AM522", "P", "W", "{}"])
+    sheet.append(["车2", "192.0.2.1", "AM521", "P", "W", "{}"])
     workbook.save(path)
     with pytest.raises(sqlite3.IntegrityError):
         service.import_devices(path)
@@ -57,13 +58,13 @@ def test_excel_import_is_atomic(service, store, tmp_path):
     }
 
 
-def test_archive_hash_git_and_model_isolation(service, store, version):
+def test_archive_hash_git_and_am521_artifact(service, store, version):
     row = store.one("SELECT * FROM versions WHERE id=?", (version,))
     assert len(row["git_commit"]) == 40
     service.verify_version(version)
     artifacts = store.rows("SELECT * FROM artifacts")
-    assert len(artifacts) == 2
-    assert artifacts[0]["sha256"] != artifacts[1]["sha256"]
+    assert len(artifacts) == 1
+    assert artifacts[0]["model"] == "AM521"
     (store.root / artifacts[0]["path"]).write_bytes(b"changed")
     with pytest.raises(ValueError, match="SHA256"):
         service.verify_version(version)

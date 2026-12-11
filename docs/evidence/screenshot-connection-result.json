@@ -1,0 +1,34 @@
+{
+  "error": "Traceback (most recent call last):\n  File \"I:\\PLCManager\\tmp\\probe_screenshot_connection.py\", line 40, in <module>\n    report[\"files\"] = [{\"name\": str(f.name), \"size\": int(f.size), \"is_directory\": bool(f.is_directory)}\nSystemError: 已关闭 Safe handle\n", 
+  "gateway": "10.10.70.144:1217", 
+  "plc_write_operations": [], 
+  "result": "failed", 
+  "device_connected": true, 
+  "dotnet_error": "System.ObjectDisposedException: 已关闭 Safe handle\r\n   在 System.Threading.WaitHandle.WaitOneNative(SafeHandle waitableSafeHandle, UInt32 millisecondsTimeout, Boolean hasThreadAffinity, Boolean exitContext)\r\n   在 System.Threading.WaitHandle.InternalWaitOne(SafeHandle waitableSafeHandle, Int64 millisecondsTimeout, Boolean hasThreadAffinity, Boolean exitContext)\r\n   在 System.Threading.WaitHandle.WaitOne(Int32 millisecondsTimeout, Boolean exitContext)\r\n   在 Inovance.InoPro.InoOnlineManager.DirectoryFunctionService.EndGetDirectoryInfo(IAsyncResult result)\r\n   在 Inovance.InoPro.InoScriptDrivers.Online.ScriptOnlineDevice.get_file_list_of_directory(String remote_directory)\r\n   在 Microsoft.Scripting.Interpreter.FuncCallInstruction`3.Run(InterpretedFrame frame)\r\n   在 Microsoft.Scripting.Interpreter.Interpreter.Run(InterpretedFrame frame)\r\n   在 Microsoft.Scripting.Interpreter.LightLambda.Run4[T0,T1,T2,T3,TRet](T0 arg0, T1 arg1, T2 arg2, T3 arg3)\r\n   在 System.Dynamic.UpdateDelegates.UpdateAndExecute3[T0,T1,T2,TRet](CallSite site, T0 arg0, T1 arg1, T2 arg2)\r\n   在 Microsoft.Scripting.Interpreter.DynamicInstruction`4.Run(InterpretedFrame frame)\r\n   在 Microsoft.Scripting.Interpreter.Interpreter.Run(InterpretedFrame frame)", 
+  "project_device": {
+    "simulation": false, 
+    "name": "AM521-0808TP/TN", 
+    "id": "10f4 0051", 
+    "version": "3.5.11.50"
+  }, 
+  "steps": [
+    {
+      "step": "打开隔离工程副本，不保存或修改工程", 
+      "time_utc": "2026-12-11T04:55:16.902000Z"
+    }, 
+    {
+      "step": "已核对截图连接参数，建立设备级连接；不登录应用、不下载", 
+      "time_utc": "2026-12-11T04:55:23.127000Z"
+    }, 
+    {
+      "step": "设备连接完成，读取根目录", 
+      "time_utc": "2026-12-11T04:55:23.623000Z"
+    }, 
+    {
+      "step": "测试结束，关闭本次独立探测进程", 
+      "time_utc": "2026-12-11T04:55:23.934000Z"
+    }
+  ], 
+  "plc": "192.168.1.88", 
+  "node": "0000"
+}

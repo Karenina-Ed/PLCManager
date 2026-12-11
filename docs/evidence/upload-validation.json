@@ -1,0 +1,37 @@
+{
+  "date": "2026-12-11",
+  "supported_models": ["AM521"],
+  "full_regression": {"passed": 89, "seconds": 51.38},
+  "final_backup_worker_regression": {"passed": 36, "seconds": 46.98},
+  "static_checks": {"ruff": "passed", "diff_check": "passed"},
+  "frozen_application": {
+    "pages": 6,
+    "mock_deployments": 3,
+    "mock_upload": "succeeded",
+    "backup_integrity": "passed",
+    "network_access": false
+  },
+  "field": {
+    "cpe_address": "10.10.70.144",
+    "ide_gateway_port": 1217,
+    "plc_address": "192.168.1.88",
+    "model_from_user_screenshot": "AM521-0808TP/TN",
+    "tool_port": 10855,
+    "cpe_tool_connection": "timeout",
+    "plc_direct_tool_connection": "timeout",
+    "tool_get_device_info": "ToolUsed/OpenCommInterfaceFailed",
+    "gateway_address_resolution": "No device responded to the scan request in time.",
+    "live_plc_identity_verified": false,
+    "program_files_uploaded": 0,
+    "plc_download_restore_start_stop_parameter_write_calls": 0
+  },
+  "ironpython": {
+    "offline_runtime": "passed",
+    "version": "2.7.7",
+    "script_engine_plugin": "3.5.11.10",
+    "existing_gateway_configuration_read": "814 -> 10.10.70.144:1217",
+    "project_copy_open": "failed: null reference",
+    "original_and_copy_sha256": "c5ab41a3183b4894e86212e4236ed4bede46f9b56e07d4ba0ac35fcca97a03d0"
+  },
+  "scope": "本地功能及模拟验收通过；当前 CPE 通道真实上载未通过，不代表现场功能验收完成。"
+}

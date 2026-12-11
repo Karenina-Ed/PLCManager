@@ -6,7 +6,13 @@
   "ip_batch_can_save": true,
   "device_error_keeps_form": true,
   "device_retry_saved": true,
+  "upload_defaults_mock": true,
+  "supported_models": [
+    "AM521"
+  ],
   "worker_tasks": 3,
   "worker_status": "succeeded",
-  "vendor_network_access": false
+  "vendor_network_access": false,
+  "upload_archive": "I:\\PLCManager\\tmp\\distribution-upload-final1\\program-backups\\c8034d090eb849feb267c99299695c0b\\program.plcbackup.zip",
+  "upload_status": "succeeded"
 }

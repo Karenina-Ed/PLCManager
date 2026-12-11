@@ -16,7 +16,7 @@ def seed(store, count=120):
         source.write_text("仅用于模拟演示，不是有效的汇川工程。", "utf-8")
         for release in ("1.0.0", "1.1.0"):
             artifacts = {}
-            for model in ("AM521", "AM522"):
+            for model in ("AM521",):
                 path = root / (model + ".userprg")
                 path.write_text(f"MOCK ONLY / {model} / {release}", "utf-8")
                 artifacts[model] = path
@@ -28,7 +28,7 @@ def seed(store, count=120):
             {
                 "code": f"OHT-{index:03}",
                 "ip": f"192.0.2.{index}",
-                "model": "AM522" if index % 3 == 0 else "AM521",
+                "model": "AM521",
                 "project": "OHT 演示项目",
                 "workshop": "一车间" if index <= count // 2 else "二车间",
                 "parameters": {"车辆编号": index, "定位偏移毫米": index % 7},

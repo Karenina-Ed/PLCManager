@@ -179,7 +179,7 @@ def test_120_devices_complete_without_parameter_cross_contamination(service, sto
                 {
                     "code": f"OHT-{number:03}",
                     "ip": f"192.0.2.{number}",
-                    "model": "AM521" if number % 2 else "AM522",
+                    "model": "AM521",
                     "project": "大批次",
                     "workshop": "一车间",
                     "parameters": {"车辆编号": number, "校准值": number * 0.01},

@@ -1,6 +1,6 @@
 # InoProShop 离线接口研究
 
-日期：2026-12-11。结论：**发现官方 GUI 用户程序管理能力与本机脚本组件；尚未验证自动下载接口，生产适配器保持禁用。**
+日期：2026-12-11。结论：**已实现 Tool 组件驱动的只读上载试验入口；当前 CPE 网络尚未完成真实上载。真实下载适配器保持禁用。**
 
 ## 本机证据
 
@@ -15,7 +15,7 @@
 | InoProShop(V1.9.1.6).profile | 已发现 | 存在对应配置文件；未启动 IDE 加载验证 |
 | Application.userprg | 用户未提供实际包 | 仅支持文件归档与 SHA256，不解析未验证的包格式 |
 
-没有运行厂商 EXE，没有调用 `--help` 等未经验证的命令参数，没有加载厂商 DLL、扫描网络、登录 PLC 或写入程序。
+初始离线探测未运行厂商 EXE 或连接网络。后续上载开发增加了本机组件加载、无界面脚本执行和用户授权目标的只读连接检查；范围及结果见下文。未登录 PLC、下载、启停、恢复或写入参数。
 
 ## 方案一：官方 InoProShop Tool
 
@@ -29,16 +29,65 @@
 - **用户程序备份**与**每车参数备份**不同。当前证据没有给出独立参数区、Retain / Persistent、校准文件的完整保留契约。
 - **GUI 功能存在**不代表有公开 CLI。对该手册的全文文本检索未找到命令行用法；静态 EXE 线索也不能证明没有其他厂商 API。
 
-下一步需要厂商提供适配当前 Tool 版本的正式 CLI / SDK 文档、返回码、超时语义、下载完成判据、认证方式和 AM521 / AM522 兼容说明。不能拼接猜测的参数执行升级。
+真实下载仍需要厂商提供当前 Tool 版本的正式 CLI / SDK 文档、返回码、超时语义、下载完成判据、认证方式和 AM521 兼容说明。不能拼接猜测的参数执行升级。
 
 ## 方案二：InoProShop 内置 IronPython
 
-参考：[LIMIT-LMT/InoProShop_LIMIT_MCP](https://github.com/LIMIT-LMT/InoProShop_LIMIT_MCP)。该第三方项目声明针对 V1.9.1.6 / SP11，提供工程编辑、编译和 API 探查工具；它的 README 没有建立本项目所需的 AM521 / AM522 批量在线发布与独立参数保护验证链。
+参考：[LIMIT-LMT/InoProShop_LIMIT_MCP](https://github.com/LIMIT-LMT/InoProShop_LIMIT_MCP)。该第三方项目声明针对 V1.9.1.6 / SP11，提供工程编辑、编译和 API 探查工具；它的 README 没有建立本项目所需的 AM521 批量在线发布与独立参数保护验证链。
 
 本项目没有安装或执行第三方 MCP 服务。只准备了 `scripts/probe_ironpython.py`，兼容 IronPython 2 风格语法，枚举已注入 `projects/system/online` 等对象的名称和成员名，不调用其方法。
-普通 CPython 下的单元测试仅验证“不会调用 login/download”，**不代表已经在 InoProShop IronPython 中通过测试**。
+普通 CPython 下的单元测试只验证“不会调用 login/download”。本次已进一步在本机 InoProShop 无界面进程执行该名称枚举脚本，报告见 [ironpython-runtime.json](evidence/ironpython-runtime.json)；这仍不代表在线上载或下载通过。
 
-在经确认不会连接现场网络的离线 IDE 环境中，工程师可设置 `PLC_MANAGER_PROBE_OUTPUT` 为明确的报告路径，再通过实际版本支持的脚本入口运行。当前没有编造命令行启动方式。
+本机已验证的离线入口为 `InoProShop.exe --noUI --profile="InoProShop(V1.9.1.6)" --runscript="脚本绝对路径"`。先设置 `PLC_MANAGER_PROBE_OUTPUT` 为报告完整路径，再执行项目中的 `scripts/probe_ironpython.py`；该脚本不打开工程、不登录设备、不调用在线方法。
+
+## 本次上载实现与现场验证
+
+### Tool 直连通道
+
+对本机已安装的 Tool 1.3.130.5 和 Communication.dll 1.2.80.0 进行静态调用链核对，发现厂商 GUI 的备份上载依次使用：
+
+- `SetCommConfig(TCPCommConfig)`：单目标 TCP 10855；不广播扫描。
+- `GetDeviceInfo`：读取型号与协议版本，拒绝非 AM521/AM521-*。
+- `ReadRestoreInformation`：读取已有备份信息。
+- `GetDLbackupFileList` / `GetOMbackupFileList` / `GetMAbackupList`：读取所选类型已有备份的文件目录。
+- `UploadFile`：异步文件读取；结束回调带 CRC32，算法与标准 CRC32 一致。
+
+`src/plc_manager/vendor/ReadOnlyBridge.cs` 只包装以上读取方法和用户主动提供凭据时的 `UserLoggin`。不包含 `DownloadFile`、备份创建、恢复、网络设置、启停或重启入口。文件 CRC32 核对后再在 Python 工作进程校验长度/CRC32、计算 SHA256、原子生成本地归档。
+
+仅接受以下已核对组件 SHA256：
+
+- Communication.dll：`94953979fd6cb87a5108b5c41231ead6f62f9092d5163d2a8084479c3135c988`
+- InoProShopTool.exe：`af6c2abe6ba956fa09ab8093be5536b152d23f8101864c61ceb17f8b48537d24`
+
+这是已安装内部组件的版本固定集成，不代表厂商承诺的公开 SDK。未将厂商 DLL 或反编译源码加入分发包。厂商 GUI 的自身归档封装与本程序 ZIP 不同，本程序的备份不能直接用于恢复或发布。
+
+### 现场地址及实测边界
+
+用户最初提供 `10.10.70.144 / AM521`，后续截图及说明确认：`10.10.70.144` 是 **CPE 地址**；IDE 的网关 `814` 使用该地址及端口 **1217**，目标 PLC 是 `192.168.1.88 / AM521-0808TP/TN`，节点地址显示为 `0000`。用户分别授权了两个地址的连接和只读检查。
+
+1. CPE 能响应 ICMP；对 CPE 的 TCP 10855 连接超时，Tool 设备身份读取返回 `ToolUsed/OpenCommInterfaceFailed`。
+2. 对实际 PLC `192.168.1.88:10855` 连接超时；本机路由选择 WLAN 默认路由，不证明 CPE 的具体转发规则。
+3. 静态核对了汇川定制 `ScriptDriverOnline.plugin.dll` 1.9.1.6，确认存在 `create_online_device`、`get_file_list_of_directory`、`upload_file` 和 `upload_source`；没有假定标准组件可替代它。
+4. 静态确认 `InoProShop.exe` 的 `--noUI` / `--profile` 及 ScriptEngine 的 `--runscript` 参数后，实际运行独立无界面进程成功。环境报告为 IronPython 2.7.7、ScriptEngine.plugin 3.5.11.10，并读到本机保存的 `814 → 10.10.70.144:1217` 配置。
+5. 在独立副本上调用 `projects.open` 失败，返回空引用异常；原工程和副本 SHA256 一致，未保存或改动原工程。
+6. `online.gateways['814'].find_address_by_ip('192.168.1.88')` 实际返回超时：`No device responded to the scan request in time.` 此调用仅请求解析指定 IP，未调用全网 `perform_network_scan`。
+
+因此尚未取得 PLC 的实时身份、备份目录或程序内容，也没有完成真实文件上载。当前界面明确标记真实只读功能为试验入口，并提示 Tool 不支持直接复用 IDE 网关通道。恢复直连/受控转发，或完成汇川脚本网关通道验证后，才能验收现场功能；不自动修改 CPE 配置。
+
+### 按截图方式复测：连接与目录读取成功
+
+上述结论记录的是初始探测。2026-12-11 12:49～13:00（北京时间），按用户要求复测截图中的原有连接方式：
+
+- `10.10.70.144:1217` TCP 建连成功，耗时 47 毫秒；本机端点为 `10.10.38.205`。
+- 在正常 IDE 独立进程中打开工程副本，确认网关 `814`、节点 `0000`、缓存 PLC IP `192.168.1.88` 与截图一致，工程设备标识为 `4102 / 10f4 0051 / 3.5.11.50`，模拟模式关闭。不使用 IP 地址解析，也不执行全网扫描。
+- `online.create_online_device(device).connect()` 成功，多次返回 `connected=True`。未调用应用登录、下载、启停或参数写入。
+- 厂商脚本 `get_file_list_of_directory` 在 `EndGetDirectoryInfo` 前释放等待句柄，实测报 `ObjectDisposedException: 已关闭 Safe handle`。探测脚本改为调用同一设备的底层只读目录服务，保留等待句柄至 End 完成，并按原组件方式处理 WinForms 消息回调；未修改厂商 DLL。
+- 最终成功读取根目录，返回 `Log`、`cert`、`Application_bak_online`、`Collab`、`AppPersisData`、`Tmpfile`、`Application_bak_download`、`PlcLogic`、`ModbusIOConfig`。这是实际目录响应，尚未读取这些目录内的程序文件。
+- 原工程与副本 SHA256 均保持 `c5ab41a3183b4894e86212e4236ed4bede46f9b56e07d4ba0ac35fcca97a03d0`；本次创建的独立探测进程均已退出。
+
+证据：[TCP 检查](evidence/gateway-connection-check.json)、[设备连接与厂商封装错误](evidence/screenshot-connection-result.json)、[最终目录查询成功](evidence/screenshot-directory-final-result.json)。
+
+**当前判断：截图的 CPE/IDE 网关路径可用。上载软件需要接入这一通道，不能用 10855 直连失败或 IP 解析超时来判定 PLC 无法连接。** 当前发布包尚未包含此脚本网关适配，真实程序文件传输、CRC/备份完整性及源工程可恢复性仍需分别验证。
 
 ## 可重复的离线安装探测
 

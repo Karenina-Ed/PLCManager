@@ -33,9 +33,11 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
+from ..backups import create_upload
 from ..demo import seed
 from ..service import Service
 from ..worker import recover
+from .backups import BackupHistoryDialog, UploadDialog
 from .batch_devices import BatchDeviceDialog
 from .dialogs import DeviceDialog, PlanDialog, ReasonDialog, VersionDialog
 from .theme import STYLE
@@ -165,7 +167,7 @@ class MainWindow(QMainWindow):
         self.store, self.service = store, Service(store)
         self.jobs, self.processes = [], []
         self.active_batch = None
-        self.setWindowTitle("PLC Manager · 模拟环境")
+        self.setWindowTitle("PLC Manager · AM521")
         self.resize(1440, 900)
         self.setMinimumSize(1180, 740)
         self.setStyleSheet(STYLE)
@@ -186,7 +188,8 @@ class MainWindow(QMainWindow):
         self.nav.setObjectName("nav")
         self.nav.addItems(["概览", "设备管理", "版本仓库", "批量发布", "发布历史", "系统设置"])
         side.addWidget(self.nav, 1)
-        side.addWidget(label("●  模拟环境 · 无 PLC 连接", "badge"))
+        side.addWidget(label("●  发布：模拟环境", "badge"))
+        side.addWidget(label("上载：模拟 / 真实只读", "muted"))
         side.addWidget(label(f"v{__version__}   /   独立桌面应用", "muted"))
         shell.addWidget(sidebar)
         self.stack = QStackedWidget()
@@ -204,7 +207,7 @@ class MainWindow(QMainWindow):
         self.timer.timeout.connect(self.tick)
         self.timer.start()
         self.refresh()
-        self.statusBar().showMessage("就绪 · 模拟在线、版本和参数均来自本地模拟器；生产接口未开放")
+        self.statusBar().showMessage("就绪 · 状态与发布使用模拟器；真实只读上载须单独确认目标")
 
     def page(self, title, subtitle):
         page = QWidget()
@@ -245,7 +248,7 @@ class MainWindow(QMainWindow):
         self.recent.doubleClicked.connect(lambda: self.nav.setCurrentRow(4))
 
     def build_devices(self):
-        layout = self.page("设备管理", "维护设备台账与车辆独立参数。状态查询仅访问模拟器，不连接现场网络。")
+        layout = self.page("设备管理", "AM521 设备台账。状态查询与发布使用模拟器；上载备份可单独选择真实 PLC 只读连接。")
         self.device_cards = cards(layout, ["设备总数", "模拟在线", "待更新设备", "维护隔离"])
         actions = QHBoxLayout()
         for text, slot in (
@@ -274,7 +277,7 @@ class MainWindow(QMainWindow):
             combo = QComboBox()
             combo.addItem(title, "")
             if key == "model":
-                combo.addItems(["AM521", "AM522"])
+                combo.addItems(["AM521"])
             elif key == "status":
                 combo.addItems(["模拟在线", "模拟离线", "未查询", "维护隔离", "待更新"])
             combo.currentIndexChanged.connect(self.refresh_devices)
@@ -306,6 +309,7 @@ class MainWindow(QMainWindow):
             lambda: self.selection_label.setText(f"已选 {len(selected_ids(self.devices))} 台")
         )
         footer.addWidget(button("选择待更新", self.select_outdated))
+        footer.addWidget(button("上载程序备份", self.upload_program))
         self.target = QComboBox()
         self.target.setMinimumWidth(145)
         footer.addWidget(self.target)
@@ -315,10 +319,11 @@ class MainWindow(QMainWindow):
         layout.addLayout(footer)
 
     def build_versions(self):
-        layout = self.page("版本仓库", "保留工程、Git 提交与 SHA256；AM521 和 AM522 独立存储构建产物。")
+        layout = self.page("版本仓库", "保留工程、Git 提交与 SHA256；仅支持 AM521 构建产物。上载备份单独保存。")
         actions = QHBoxLayout()
         actions.addWidget(button("归档新版本", self.add_version, True))
         actions.addWidget(button("验证完整性", self.verify_version))
+        actions.addWidget(button("程序上载备份", self.show_backups))
         actions.addStretch()
         layout.addLayout(actions)
         self.versions = table(["版本", "兼容型号（声明）", "修改人员", "归档时间", "修改说明", "用途"])
@@ -375,14 +380,14 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.history, 1)
 
     def build_settings(self):
-        layout = self.page("系统设置", "数据保存在本机；生产环境入口保持锁定，待实际接口验证后实现。")
+        layout = self.page("系统设置", "数据保存在本机；真实上载仅提供只读试验入口，真实发布与恢复保持锁定。")
         panel = QFrame()
         panel.setObjectName("card")
         form = QFormLayout(panel)
         form.setContentsMargins(24, 24, 24, 24)
         form.setSpacing(18)
         form.addRow("当前环境", label("模拟环境（MockAdapter）", "badge"))
-        form.addRow("生产接口", label("未验证 / 禁止连接与写入"))
+        form.addRow("生产接口", label("程序上载：只读试验功能 / 下载及恢复：禁止"))
         self.operator = QLineEdit(self.store.setting("operator", ""))
         form.addRow("默认操作人", self.operator)
         path = QLineEdit(str(self.store.root))
@@ -644,7 +649,7 @@ class MainWindow(QMainWindow):
         if completed:
             self.refresh()
 
-    def start_worker(self, args):
+    def start_worker(self, args, input_data=None):
         if any(process.poll() is None for process in self.processes):
             raise ValueError("已有工作进程正在执行，请等待其完成")
         command = (
@@ -659,12 +664,47 @@ class MainWindow(QMainWindow):
                     command,
                     stdout=output,
                     stderr=output,
+                    stdin=subprocess.PIPE if input_data is not None else subprocess.DEVNULL,
                     creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
                 )
+                if input_data is not None:
+                    try:
+                        process.stdin.write((json.dumps(input_data, ensure_ascii=False) + "\n").encode("utf-8"))
+                        process.stdin.close()
+                    except OSError:
+                        self.processes.append(process)
+                        raise
         except OSError:
             recover(self.store)
             raise
         self.processes.append(process)
+
+    def upload_program(self):
+        device = self.guarded(self.one_device)
+        if not device:
+            return
+        if device["model"] != "AM521":
+            self.error("仅支持 AM521；旧型号记录仅供历史追溯")
+            return
+        created = []
+
+        def start(environment, kind, operator, credentials):
+            if any(process.poll() is None for process in self.processes):
+                raise ValueError("已有工作进程正在执行，请等待其完成")
+            identity = create_upload(self.store, device["id"], environment, kind, operator)
+            try:
+                self.start_worker(["--upload", identity], credentials)
+            except Exception:
+                recover(self.store)
+                raise
+            created.append(identity)
+
+        dialog = UploadDialog(self.store, device, start, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            BackupHistoryDialog(self.store, self, selected=created[0]).exec()
+
+    def show_backups(self):
+        BackupHistoryDialog(self.store, self).exec()
 
     def one_device(self):
         ids = selected_ids(self.devices)
@@ -686,6 +726,9 @@ class MainWindow(QMainWindow):
     def edit_device(self, *_):
         device = self.guarded(self.one_device)
         if device:
+            if device["model"] != "AM521":
+                self.error("旧型号记录仅供历史追溯，不能转换为 AM521")
+                return
             dialog = DeviceDialog(
                 device, self, on_save=lambda values: self.service.save_device(values, device["id"])
             )

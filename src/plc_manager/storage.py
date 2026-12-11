@@ -18,7 +18,7 @@ def canonical(value):
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS devices (
  id INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE, ip TEXT NOT NULL UNIQUE,
- model TEXT NOT NULL CHECK(model IN ('AM521','AM522')), project TEXT NOT NULL,
+ model TEXT NOT NULL CHECK(model='AM521'), project TEXT NOT NULL,
  workshop TEXT NOT NULL, current_version TEXT NOT NULL DEFAULT '',
  target_version TEXT NOT NULL DEFAULT '', online INTEGER,
  updated_at TEXT NOT NULL, maintenance INTEGER NOT NULL DEFAULT 0,
@@ -64,6 +64,21 @@ CREATE TABLE IF NOT EXISTS events (
  level TEXT NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY,value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS program_backups (
+ id TEXT PRIMARY KEY, device_id INTEGER REFERENCES devices(id) ON DELETE SET NULL,
+ device_code TEXT NOT NULL, ip TEXT NOT NULL, model TEXT NOT NULL,
+ environment TEXT NOT NULL CHECK(environment IN ('mock','production_readonly')),
+ kind TEXT NOT NULL, operator TEXT NOT NULL, status TEXT NOT NULL,
+ created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ path TEXT NOT NULL DEFAULT '', sha256 TEXT NOT NULL DEFAULT '', size INTEGER NOT NULL DEFAULT 0,
+ metadata TEXT NOT NULL DEFAULT '{}', error TEXT NOT NULL DEFAULT '', log TEXT NOT NULL DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_active_backup_per_device ON program_backups(device_id)
+ WHERE status IN ('queued','running');
+CREATE TRIGGER IF NOT EXISTS devices_am521_insert BEFORE INSERT ON devices
+ WHEN NEW.model != 'AM521' BEGIN SELECT RAISE(ABORT, '仅支持 AM521'); END;
+CREATE TRIGGER IF NOT EXISTS devices_am521_update BEFORE UPDATE OF model ON devices
+ WHEN NEW.model != 'AM521' BEGIN SELECT RAISE(ABORT, '仅支持 AM521'); END;
 """
 
 
@@ -75,10 +90,10 @@ class Store:
         with self.connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, 1):
+            if version not in (0, 1, 2):
                 raise ValueError("数据库版本不受支持，请使用匹配的软件版本")
             db.executescript(SCHEMA)
-            db.execute("PRAGMA user_version=1")
+            db.execute("PRAGMA user_version=2")
 
     @contextmanager
     def connect(self):

@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .storage import canonical, event, now
 
-MODELS = ("AM521", "AM522")
+MODELS = ("AM521",)
 ACTIVE = ("preflight", "backing_up", "downloading", "verifying")
 FAULTS = ("", "preflight", "backing_up", "downloading", "verifying", "parameters")
 MAX_IP_BATCH = 1000
@@ -47,7 +47,7 @@ def validate_device(values):
         raise ValueError("请输入有效的 IPv4 单播地址")
     result["ip"] = str(address)
     if result["model"] not in MODELS:
-        raise ValueError("仅支持 AM521、AM522")
+        raise ValueError("仅支持 AM521")
     parameters = values.get("parameters", {})
     if isinstance(parameters, str):
         parameters = json.loads(parameters)
@@ -62,6 +62,11 @@ def validate_device(values):
 
 
 def ensure_idle(db, device_id):
+    if db.execute(
+        "SELECT 1 FROM program_backups WHERE device_id=? AND status IN ('queued','running')",
+        (device_id,),
+    ).fetchone():
+        raise ValueError("设备存在未结束的上载任务，不能修改、删除或发布")
     if db.execute(
         "SELECT 1 FROM tasks WHERE device_id=? AND status IN "
         "('waiting','preflight','backing_up','downloading','verifying')",
@@ -205,6 +210,8 @@ class Service:
                 old = db.execute("SELECT * FROM devices WHERE id=?", (device_id,)).fetchone()
                 if old is None:
                     raise ValueError("设备不存在")
+                if old["model"] != "AM521":
+                    raise ValueError("旧型号记录仅供历史追溯，禁止更改设备身份")
                 if old["maintenance"] and any(
                     value[k] != old[k] for k in ("code", "ip", "model", "parameters")
                 ):
@@ -285,8 +292,6 @@ class Service:
         if self.store.rows("SELECT id FROM versions WHERE name=?", (name.strip(),)):
             raise ValueError("版本名称已存在")
         paths = {model: Path(path).resolve() for model, path in artifacts.items()}
-        if len(set(paths.values())) != len(paths):
-            raise ValueError("AM521 和 AM522 必须选择不同的构建产物文件")
         for path in [Path(source), *paths.values()]:
             if not path.is_file() or path.stat().st_size == 0:
                 raise ValueError("工程和产物必须是非空文件")
@@ -403,6 +408,8 @@ class Service:
         result = []
         for device_id in dict.fromkeys(ids):
             device = self.store.one("SELECT * FROM devices WHERE id=?", (device_id,))
+            if device["model"] not in MODELS:
+                raise ValueError("仅支持 AM521；旧型号记录仅供历史追溯")
             artifact = self.verified_artifact(version_id, device["model"])
             if device["maintenance"] and not allow_isolated:
                 raise ValueError(device["code"] + " 处于维护隔离，请使用受控失败重试或回滚")

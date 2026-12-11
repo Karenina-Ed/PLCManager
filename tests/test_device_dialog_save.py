@@ -16,7 +16,7 @@ def fill(dialog):
         "workshop": "车间二",
     }.items():
         dialog.fields[name].setText(value)
-    dialog.model.setCurrentText("AM522")
+    dialog.model.setCurrentText("AM521")
     dialog.parameters.setPlainText('{"车辆编号":2,"定位偏移":15}')
     dialog.online.setChecked(False)
     dialog.fault.setCurrentIndex(2)
@@ -152,7 +152,7 @@ def test_add_entry_saves_before_closing_and_refreshes_once(qtbot, store, monkeyp
 
 def test_edit_entry_keeps_changes_after_conflict(qtbot, service, store, device, monkeypatch):
     service.save_device(
-        {"code": "OHT-002", "ip": "192.0.2.2", "model": "AM522", "project": "项目二", "workshop": "车间二"}
+        {"code": "OHT-002", "ip": "192.0.2.2", "model": "AM521", "project": "项目二", "workshop": "车间二"}
     )
     window = MainWindow(store)
     qtbot.addWidget(window)

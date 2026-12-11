@@ -9,9 +9,11 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import QApplication
 
+from plc_manager.backups import create_upload, run_upload
 from plc_manager.demo import seed
 from plc_manager.service import Service
 from plc_manager.storage import Store
+from plc_manager.ui.backups import BackupHistoryDialog, UploadDialog
 from plc_manager.ui.batch_devices import BatchDeviceDialog
 from plc_manager.ui.window import MainWindow
 from plc_manager.worker import query_devices, run_batch
@@ -65,6 +67,20 @@ def main():
     app.processEvents()
     dialog.model.grab().save(str(args.output / "combo-disabled.png"))
     dialog.reject()
+    upload = UploadDialog(store, store.one("SELECT * FROM devices WHERE id=1"), lambda *args: None, window)
+    upload.operator.setText("测试工程师")
+    upload.show()
+    app.processEvents()
+    upload.grab().save(str(args.output / "upload-dialog.png"))
+    upload.reject()
+    if not store.rows("SELECT id FROM program_backups"):
+        identity = create_upload(store, 1, "mock", "download", "测试工程师")
+        run_upload(store, identity)
+    history = BackupHistoryDialog(store, window)
+    history.show()
+    app.processEvents()
+    history.grab().save(str(args.output / "upload-history.png"))
+    history.reject()
     print("六个页面截图已保存到：" + str(args.output))
 
 

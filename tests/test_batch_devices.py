@@ -28,7 +28,7 @@ def configure(dialog):
 
 
 def test_range_adds_120_devices_atomically(service, store):
-    values = generate(start_number=101, model="AM522")
+    values = generate(start_number=101, model="AM521")
     assert len(values) == 120
     assert values[0]["code"] == "OHT-101"
     assert values[-1]["ip"] == "192.0.2.220"
@@ -37,7 +37,7 @@ def test_range_adds_120_devices_atomically(service, store):
     assert len(ids) == 120
     rows = store.rows("SELECT * FROM devices")
     assert all(
-        row["model"] == "AM522" and row["online"] is None and row["parameters"] == "{}" for row in rows
+        row["model"] == "AM521" and row["online"] is None and row["parameters"] == "{}" for row in rows
     )
     assert len(store.rows("SELECT * FROM mock_runtime")) == 120
 

@@ -20,6 +20,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "plc_manager.ui" = ["assets/*.svg"]
+"plc_manager" = ["vendor/*.cs"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

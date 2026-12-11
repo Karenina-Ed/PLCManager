@@ -66,6 +66,7 @@ def main():
                 app.processEvents()
                 window.grab().save(str(root / f"smoke-page-{index}.png"))
             from .service import Service
+            from .ui.backups import UploadDialog
             from .ui.batch_devices import BatchDeviceDialog
             from .ui.dialogs import DeviceDialog
 
@@ -105,6 +106,13 @@ def main():
             report["device_retry_saved"] = not device_dialog.isVisible() and bool(
                 store.rows("SELECT id FROM devices WHERE code='表单验收'")
             )
+            upload_dialog = UploadDialog(store, store.one("SELECT * FROM devices LIMIT 1"), lambda *args: None, window)
+            upload_dialog.show()
+            app.processEvents()
+            report["upload_defaults_mock"] = upload_dialog.environment.currentData() == "mock"
+            report["supported_models"] = [device_dialog.model.itemText(i) for i in range(device_dialog.model.count())]
+            upload_dialog.grab().save(str(root / "smoke-upload-dialog.png"))
+            upload_dialog.reject()
             (root / "smoke-report.json").write_text(json.dumps(report), "utf-8")
             app.quit()
 

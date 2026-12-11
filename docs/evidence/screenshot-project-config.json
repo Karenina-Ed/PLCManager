@@ -1,0 +1,88 @@
+{
+  "network_calls": [], 
+  "devices": [
+    {
+      "identity": {
+        "id": "10f4 0051", 
+        "type": 4102, 
+        "version": "3.5.11.50"
+      }, 
+      "communication": {
+        "secure_online_mode": "False", 
+        "gateway_guid": "b29510d2-6b8f-4bee-a424-f6eb2d7bc927", 
+        "prompt_at_login": "False", 
+        "scanned_target_version": "3.5.11.50", 
+        "TrackingMode": "SystemAddress", 
+        "monitoring_interval": "00:00:00.2000000", 
+        "device_name": "AM521-0808TP/TN", 
+        "scanned_device_name": "AM521-0808TP/TN", 
+        "scanned_target_id": "10F4 0051", 
+        "scanned_target_vendor": "Shenzen Inovance Technology Co., Ltd.", 
+        "scanned_target_name": "Inovance-ARM-Linux", 
+        "device_address": "0000", 
+        "scanned_target_type": "4102", 
+        "scanned_ip_address_and_port": "192.168.1.88", 
+        "monitoring_interval_msec": "200"
+      }, 
+      "name": "Device", 
+      "members": [
+        "__class__", 
+        "__delattr__", 
+        "__doc__", 
+        "__format__", 
+        "__getattribute__", 
+        "__hash__", 
+        "__init__", 
+        "__new__", 
+        "__reduce__", 
+        "__reduce_ex__", 
+        "__repr__", 
+        "__setattr__", 
+        "__sizeof__", 
+        "__str__", 
+        "__subclasshook__"
+      ]
+    }, 
+    {
+      "name": "Project Settings", 
+      "members": [
+        "__class__", 
+        "__delattr__", 
+        "__doc__", 
+        "__format__", 
+        "__getattribute__", 
+        "__hash__", 
+        "__init__", 
+        "__new__", 
+        "__reduce__", 
+        "__reduce_ex__", 
+        "__repr__", 
+        "__setattr__", 
+        "__sizeof__", 
+        "__str__", 
+        "__subclasshook__"
+      ]
+    }, 
+    {
+      "name": "__VisualizationStyle", 
+      "members": [
+        "__class__", 
+        "__delattr__", 
+        "__doc__", 
+        "__format__", 
+        "__getattribute__", 
+        "__hash__", 
+        "__init__", 
+        "__new__", 
+        "__reduce__", 
+        "__reduce_ex__", 
+        "__repr__", 
+        "__setattr__", 
+        "__sizeof__", 
+        "__str__", 
+        "__subclasshook__"
+      ]
+    }
+  ], 
+  "mode": "offline-project-copy-probe"
+}

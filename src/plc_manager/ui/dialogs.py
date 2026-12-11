@@ -45,12 +45,12 @@ class DeviceDialog(QDialog):
         self.setWindowTitle("编辑设备" if device else "添加设备")
         self.resize(510, 550)
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("模拟设备配置 · 不会连接真实 PLC"))
+        layout.addWidget(QLabel("AM521 设备台账 · 保存时不会连接 PLC"))
         form = QFormLayout()
         self.fields = {}
         for key, label in (
             ("code", "设备编号"),
-            ("ip", "IP 地址"),
+            ("ip", "PLC IP 地址"),
             ("project", "项目"),
             ("workshop", "车间"),
         ):
@@ -134,7 +134,7 @@ class VersionDialog(QDialog):
         self.setWindowTitle("归档 PLC 工程版本")
         self.resize(720, 500)
         layout = QVBoxLayout(self)
-        note = QLabel("按型号分别选择已构建的 Application.userprg。兼容性为人工声明，尚未通过真实 PLC 验证。")
+        note = QLabel("选择 AM521 已构建的 Application.userprg。兼容性为人工声明，尚未通过真实 PLC 验证。")
         note.setWordWrap(True)
         layout.addWidget(note)
         form = QFormLayout()

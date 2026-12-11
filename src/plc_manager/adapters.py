@@ -1,4 +1,4 @@
-"""模拟状态与管理台账独立保存；真实接口在现场验证前硬性封锁。"""
+"""模拟发布与台账独立保存；真实发布硬性封锁，上载由独立只读模块处理。"""
 
 import json
 import time
@@ -53,4 +53,6 @@ class MockAdapter:
 def make_adapter(environment, store, device, delay=0.12):
     if environment != "mock":
         return ProductionAdapter()
+    if device["model"] != "AM521":
+        raise ValueError("仅支持 AM521；旧型号记录仅供追溯")
     return MockAdapter(store, device, delay)

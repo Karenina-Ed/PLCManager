@@ -52,6 +52,11 @@ def recover(store):
         with worker_lock(store.root):
             with store.connect() as db:
                 db.execute("BEGIN IMMEDIATE")
+                db.execute(
+                    "UPDATE program_backups SET status='interrupted',error=?,updated_at=? "
+                    "WHERE status IN ('queued','running')",
+                    ("上载工作进程已退出，备份未完成；请重新发起上载", now()),
+                )
                 tasks = db.execute(
                     "SELECT * FROM tasks WHERE status IN ('preflight','backing_up','downloading','verifying')"
                 ).fetchall()
@@ -100,6 +105,8 @@ def execute_task(store, task, batch, delay):
     service = Service(store)
     try:
         device = store.one("SELECT * FROM devices WHERE id=?", (task["device_id"],))
+        if device["model"] != "AM521":
+            raise ValueError("仅支持 AM521，旧型号任务禁止继续执行")
         if device["code"] != task["device_code"] or any(device[key] != task[key] for key in ("ip", "model")):
             raise ValueError("设备身份发生变化，拒绝执行")
         if device["parameters"] != task["expected_parameters"]:
@@ -213,6 +220,10 @@ def query_devices(store, ids, delay=0.12):
     with worker_lock(store.root):
         for device_id in ids:
             device = store.one("SELECT * FROM devices WHERE id=?", (device_id,))
+            if device["model"] != "AM521":
+                with store.connect() as db:
+                    event(db, None, None, f"跳过旧型号记录 {device['code']}：仅支持 AM521", "WARN")
+                continue
             try:
                 runtime = make_adapter("mock", store, device, delay).query()
                 with store.connect() as db:
@@ -232,9 +243,35 @@ def main(argv=None):
     parser.add_argument("--data-dir", required=True)
     parser.add_argument("--batch")
     parser.add_argument("--query", nargs="*", type=int)
+    parser.add_argument("--upload")
     args = parser.parse_args(argv)
     store = Store(args.data_dir)
-    if args.batch:
+    if args.upload:
+        import sys
+
+        from .backups import run_upload
+
+        if sys.stdin is not None:
+            raw = sys.stdin.buffer.readline(16384)
+        elif os.name == "nt":
+            # PyInstaller 的无控制台进程不创建 sys.stdin，但父进程传入的管道句柄仍然有效。
+            import ctypes
+            import msvcrt
+
+            kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel.GetStdHandle.argtypes = [ctypes.c_ulong]
+            kernel.GetStdHandle.restype = ctypes.c_void_p
+            handle = kernel.GetStdHandle(ctypes.c_ulong(-10).value)
+            if not handle or handle == ctypes.c_void_p(-1).value:
+                raise RuntimeError("上载工作进程缺少凭据输入管道")
+            descriptor = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+            with os.fdopen(descriptor, "rb") as stream:
+                raw = stream.readline(16384)
+        else:
+            raise RuntimeError("上载工作进程缺少标准输入")
+        credentials = json.loads(raw.decode("utf-8") or "{}")
+        run_upload(store, args.upload, credentials)
+    elif args.batch:
         run_batch(store, args.batch)
     elif args.query:
         query_devices(store, args.query)

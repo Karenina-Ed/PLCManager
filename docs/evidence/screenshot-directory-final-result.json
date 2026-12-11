@@ -1,0 +1,91 @@
+{
+  "directory_service_type": "Inovance.InoPro.InoOnlineManager.DirectoryFunctionService", 
+  "gateway": "10.10.70.144:1217", 
+  "online_device_type": "Inovance.InoPro.InoOnlineManager.OnlineDevice", 
+  "plc_write_operations": [], 
+  "result": "succeeded", 
+  "device_connected": true, 
+  "files": [
+    {
+      "name": ".", 
+      "size": 0, 
+      "is_directory": true
+    }, 
+    {
+      "name": "..", 
+      "size": 0, 
+      "is_directory": true
+    }, 
+    {
+      "name": "Log", 
+      "size": 0, 
+      "is_directory": true
+    }, 
+    {
+      "name": "cert", 
+      "size": 0, 
+      "is_directory": true
+    }, 
+    {
+      "name": "Application_bak_online", 
+      "size": 0, 
+      "is_directory": true
+    }, 
+    {
+      "name": "Collab", 
+      "size": 0, 
+      "is_directory": true
+    }, 
+    {
+      "name": "AppPersisData", 
+      "size": 0, 
+      "is_directory": true
+    }, 
+    {
+      "name": "Tmpfile", 
+      "size": 0, 
+      "is_directory": true
+    }, 
+    {
+      "name": "Application_bak_download", 
+      "size": 0, 
+      "is_directory": true
+    }, 
+    {
+      "name": "PlcLogic", 
+      "size": 0, 
+      "is_directory": true
+    }, 
+    {
+      "name": "ModbusIOConfig", 
+      "size": 0, 
+      "is_directory": true
+    }
+  ], 
+  "project_device": {
+    "simulation": false, 
+    "name": "AM521-0808TP/TN", 
+    "id": "10f4 0051", 
+    "version": "3.5.11.50"
+  }, 
+  "steps": [
+    {
+      "step": "打开隔离工程副本，不保存或修改工程", 
+      "time_utc": "2026-12-11T05:00:03.774000Z"
+    }, 
+    {
+      "step": "已核对截图连接参数，建立设备级连接；不登录应用、不下载", 
+      "time_utc": "2026-12-11T05:00:11.763000Z"
+    }, 
+    {
+      "step": "设备连接完成，读取根目录", 
+      "time_utc": "2026-12-11T05:00:12.398000Z"
+    }, 
+    {
+      "step": "测试结束，关闭本次独立探测进程", 
+      "time_utc": "2026-12-11T05:00:12.582000Z"
+    }
+  ], 
+  "plc": "192.168.1.88", 
+  "node": "0000"
+}
