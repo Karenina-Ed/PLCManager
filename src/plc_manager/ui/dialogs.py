@@ -50,6 +50,8 @@ class DeviceDialog(QDialog):
         self.fields = {}
         for key, label in (
             ("code", "设备编号"),
+            ("name", "设备名称"),
+            ("remarks", "备注"),
             ("ip", "CPE IP 地址"),
             ("project", "项目"),
             ("workshop", "车间"),
@@ -67,13 +69,24 @@ class DeviceDialog(QDialog):
             json.dumps(json.loads(device.get("parameters", "{}")), ensure_ascii=False, indent=2)
         )
         self.parameters.setMaximumHeight(140)
-        form.addRow("车辆独立参数 JSON", self.parameters)
+        form.addRow("模拟配置 JSON", self.parameters)
         self.online = QCheckBox("模拟设备可访问")
         self.online.setChecked(bool(device.get("mock_online", True)))
         form.addRow("模拟连接", self.online)
         self.fault = QComboBox()
         for value, label in zip(
-            FAULTS, ("无故障", "预检查失败", "备份失败", "下载失败", "回读失败", "参数被改变")
+            FAULTS,
+            (
+                "无故障",
+                "预检查失败",
+                "备份失败",
+                "下载失败",
+                "回读失败",
+                "参数被改变",
+                "下载中断",
+                "版本不符",
+                "运行异常",
+            ),
         ):
             self.fault.addItem(label, value)
         self.fault.setCurrentIndex(FAULTS.index(device.get("mock_fault", "")))
@@ -129,45 +142,38 @@ class FileField(QWidget):
 
 
 class VersionDialog(QDialog):
-    def __init__(self, parent=None):
+    def __init__(self, info, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("归档 PLC 工程版本")
-        self.resize(720, 500)
+        self.setWindowTitle("核对工程并归档")
+        self.resize(670, 390)
         layout = QVBoxLayout(self)
-        note = QLabel("选择 AM521 已构建的 Application.userprg。兼容性为人工声明，尚未通过真实 PLC 验证。")
-        note.setWordWrap(True)
-        layout.addWidget(note)
         form = QFormLayout()
-        self.name, self.author = QLineEdit(), QLineEdit()
+        form.addRow("原始文件", QLabel(info.filename))
+        form.addRow("内部版本", QLabel(info.version or "待确认"))
+        form.addRow("工程型号", QLabel(info.plc_model or "未知"))
+        form.addRow("SHA256", QLabel(info.sha256))
+        self.author = QLineEdit()
         self.notes = QTextEdit()
-        self.notes.setMaximumHeight(110)
-        self.source = FileField("选择工程归档", "工程文件 (*.project *.projectarchive *.zip);;所有文件 (*)")
-        self.artifacts = {
-            model: FileField(f"选择 {model} 独立产物", "用户程序 (*.userprg)") for model in MODELS
-        }
-        for label, field in (
-            ("版本名称", self.name),
-            ("修改人员", self.author),
-            ("修改说明", self.notes),
-            ("工程归档", self.source),
-        ):
-            form.addRow(label, field)
-        for model, field in self.artifacts.items():
-            form.addRow(model + " 产物", field)
-        self.mock_only = QCheckBox("这些文件仅为模拟示例，不是实际构建产物")
-        form.addRow(self.mock_only)
+        form.addRow("修改人员", self.author)
+        form.addRow("更新说明", self.notes)
         layout.addLayout(form)
+        warning = QLabel(" / ".join(info.warnings) or "仅解析工程内的静态赋值，实际运行版本需在线读取。")
+        warning.setWordWrap(True)
+        layout.addWidget(warning)
+        self.confirm = QCheckBox("我已核对文件名差异，按工程内部版本归档")
+        self.confirm.setVisible(info.mismatch)
+        self.mismatch = info.mismatch
+        layout.addWidget(self.confirm)
         buttons(self, layout)
 
-    def values(self):
-        return (
-            self.name.text(),
-            self.author.text(),
-            self.notes.toPlainText(),
-            self.source.path.text(),
-            {model: field.path.text() for model, field in self.artifacts.items() if field.path.text()},
-            self.mock_only.isChecked(),
-        )
+    def accept(self):
+        if not self.author.text().strip() or not self.notes.toPlainText().strip():
+            QMessageBox.warning(self, "无法归档", "请填写修改人员和更新说明")
+            return
+        if self.mismatch and not self.confirm.isChecked():
+            QMessageBox.warning(self, "无法归档", "请先核对并确认文件名差异")
+            return
+        super().accept()
 
 
 class ReasonDialog(QDialog):
@@ -201,7 +207,7 @@ class PlanDialog(QDialog):
         note.setWordWrap(True)
         layout.addWidget(note)
         table = QTableWidget(len(plan), 5)
-        table.setHorizontalHeaderLabels(["设备", "型号", "IP 地址", "当前 → 目标", "产物 SHA256"])
+        table.setHorizontalHeaderLabels(["设备", "型号", "IP 地址", "当前 → 目标", "发布文件 SHA256"])
         table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         for row, device in enumerate(plan):

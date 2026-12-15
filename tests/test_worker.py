@@ -30,7 +30,10 @@ def test_failure_isolates_and_pauses_following(service, store, device, version, 
     second = service.save_device({**row, "code": "OHT-002", "ip": "192.0.2.2"})
     batch = service.create_batch([device, second], version, "测试工程师")
     run_batch(store, batch, delay=0)
-    assert [t["status"] for t in store.rows("SELECT status FROM tasks ORDER BY id")] == ["failed", "waiting"]
+    assert [t["status"] for t in store.rows("SELECT status FROM tasks ORDER BY id")] == [
+        ("unknown" if fault == "verifying" else "failed"),
+        "waiting",
+    ]
     assert store.one("SELECT maintenance FROM devices WHERE id=?", (device,))["maintenance"] == 1
     assert store.one("SELECT status FROM batches")["status"] == "paused"
     assert store.one("SELECT version FROM mock_runtime WHERE device_id=?", (second,))["version"] == ""

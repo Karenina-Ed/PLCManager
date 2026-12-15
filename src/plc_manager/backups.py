@@ -16,7 +16,7 @@ from .service import ensure_idle, sha256
 from .storage import canonical, now
 
 KINDS = {
-    "current": "读取当前程序并登记版本",
+    "current": "上载当前程序镜像",
     "download": "历史：下载时备份",
     "online": "历史：在线修改备份",
     "manual": "历史：已有手动备份",
@@ -126,7 +126,7 @@ def create_upload(store, device_id, environment, kind, operator):
         if row is None or row["model"] != "AM521":
             raise ValueError("请选择 AM521 设备")
         if environment == "mock" and row["current_source"] == "plc":
-            raise ValueError("该设备已有现场当前版本，请使用独立模拟设备")
+            raise ValueError("该设备已有现场备份，请使用独立模拟设备")
         ensure_idle(db, device_id)
         identity = uuid.uuid4().hex
         timestamp = now()
@@ -320,7 +320,7 @@ def run_upload(store, identity, credentials=None, *, vendor_runner=None):
             current = None
             if task["kind"] == "current":
                 if "runtime" not in metadata:
-                    raise ValueError("没有实机运行标识，不能登记当前版本")
+                    raise ValueError("没有实机运行标识，不能归档当前镜像")
                 current = validate_current_program(
                     metadata["runtime"], files, folder, simulated=task["environment"] == "mock"
                 )
@@ -372,10 +372,13 @@ def run_upload(store, identity, credentials=None, *, vendor_runner=None):
                 )
                 if current:
                     changed = db.execute(
-                        "UPDATE devices SET current_version=?,current_source=?,current_observation=?,current_fingerprint=?,online=1,updated_at=? "
+                        "UPDATE devices SET current_version=CASE WHEN ?1='plc' THEN '' ELSE current_version END,"
+                        "last_query_at=CASE WHEN ?1='plc' THEN '' ELSE last_query_at END,"
+                        "online=CASE WHEN ?1='plc' THEN NULL ELSE online END,"
+                        "query_error=CASE WHEN ?1='plc' THEN '' ELSE query_error END,"
+                        "current_source=?1,current_observation=?,current_fingerprint=?,updated_at=? "
                         "WHERE id=? AND ip=? AND model=? AND code=?",
                         (
-                            current["version_name"],
                             current["source"],
                             identity,
                             current["fingerprint"],
@@ -387,21 +390,21 @@ def run_upload(store, identity, credentials=None, *, vendor_runner=None):
                         ),
                     ).rowcount
                     if changed != 1:
-                        raise ValueError("设备身份已改变，未登记当前版本")
+                        raise ValueError("设备身份已改变，未归档当前镜像")
             committed = True
             for item in files:
                 (folder / item["path"]).unlink()
             log_upload(
                 store,
                 identity,
-                ("当前程序已归档并登记版本：" + current["version_name"])
+                ("当前程序镜像已归档：" + current["backup_label"])
                 if current
                 else "历史备份已归档；未改变设备当前版本",
             )
             return True
         except Exception as exc:
             if committed:
-                # 归档和当前版本已在同一事务中提交；清理失败不能改写已完成结果。
+                # 归档和备份标识已在同一事务中提交；清理失败不能改写已完成结果。
                 return True
             message = str(exc)
             for value in (credentials or {}).values():

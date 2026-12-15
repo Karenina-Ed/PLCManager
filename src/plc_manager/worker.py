@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import time
 from contextlib import contextmanager
 
 from .adapters import make_adapter
@@ -62,8 +63,8 @@ def recover(store):
                 ).fetchall()
                 for task in tasks:
                     db.execute(
-                        "UPDATE tasks SET status='unknown',error=?,updated_at=? WHERE id=?",
-                        ("工作进程异常退出，实际结果未知；禁止自动重试", now(), task["id"]),
+                        "UPDATE tasks SET failure_stage=status,status='unknown',error=?,finished_at=?,updated_at=? WHERE id=?",
+                        ("工作进程异常退出，实际结果未知；禁止自动重试", now(), now(), task["id"]),
                     )
                     db.execute("UPDATE devices SET maintenance=1 WHERE id=?", (task["device_id"],))
                     event(db, task["batch_id"], task["id"], "异常恢复：结果未知，保留隔离", "ERROR")
@@ -92,6 +93,8 @@ def transition(store, task, state, error=""):
         db.execute(
             "UPDATE tasks SET status=?,error=?,updated_at=? WHERE id=?", (state, error, now(), task["id"])
         )
+        if state == "failed":
+            db.execute("UPDATE tasks SET failure_stage=?,finished_at=? WHERE id=?", (old, now(), task["id"]))
         event(
             db,
             task["batch_id"],
@@ -103,8 +106,11 @@ def transition(store, task, state, error=""):
 
 def execute_task(store, task, batch, delay):
     service = Service(store)
+    device = None
     try:
         device = store.one("SELECT * FROM devices WHERE id=?", (task["device_id"],))
+        if device["current_source"] == "plc":
+            raise ValueError("禁止模拟发布覆盖现场记录")
         if device["model"] != "AM521":
             raise ValueError("仅支持 AM521，旧型号任务禁止继续执行")
         if device["code"] != task["device_code"] or any(device[key] != task[key] for key in ("ip", "model")):
@@ -120,8 +126,8 @@ def execute_task(store, task, batch, delay):
             raise ValueError("设备参数与受保护基线不一致，禁止下载")
         with store.connect() as db:
             db.execute(
-                "UPDATE devices SET online=1,current_version=?,updated_at=? WHERE id=?",
-                (before["version"], now(), device["id"]),
+                "UPDATE devices SET online=1,current_version=?,last_query_at=?,query_error='',updated_at=? WHERE id=?",
+                (before["version"], now(), now(), device["id"]),
             )
             db.execute("UPDATE tasks SET previous_version=? WHERE id=?", (before["version"], task["id"]))
         transition(store, task, "backing_up")
@@ -134,9 +140,20 @@ def execute_task(store, task, batch, delay):
         transition(store, task, "downloading")
         # 下载前再次验证，避免预检查后产物被改变。
         service.verified_artifact(batch["version_id"], task["model"])
-        adapter.download(batch["version_name"], store.root / artifact["path"])
+        if adapter.download(batch["version_name"], store.root / artifact["path"]) is not True:
+            raise ConnectionError("下载结果未知，必须重新连接核实")
         transition(store, task, "verifying")
-        result = adapter.verify()
+        try:
+            result = adapter.verify()
+        except Exception as exc:
+            raise ConnectionError("下载后无法核实状态：" + str(exc)) from exc
+        with store.connect() as db:
+            db.execute(
+                "UPDATE tasks SET actual_version=?,run_state=? WHERE id=?",
+                (result["version"], result["run_state"], task["id"]),
+            )
+        if result["run_state"] != "RUN":
+            raise ValueError("运行状态异常")
         if result["version"] != batch["version_name"]:
             raise ValueError("版本回读与目标不一致")
         if payload_sha(json.loads(result["parameters"])) != payload_sha(backup):
@@ -144,21 +161,35 @@ def execute_task(store, task, batch, delay):
         # 成功状态、台账版本和解除隔离必须原子提交。
         with store.connect() as db:
             db.execute(
-                "UPDATE devices SET current_version=?,maintenance=0,online=1,updated_at=? WHERE id=?",
-                (result["version"], now(), device["id"]),
+                "UPDATE devices SET current_version=?,maintenance=0,online=1,query_error='',last_query_at=?,updated_at=? WHERE id=?",
+                (result["version"], now(), now(), device["id"]),
             )
             db.execute(
-                "UPDATE tasks SET status='succeeded',updated_at=? WHERE id=? AND status='verifying'",
-                (now(), task["id"]),
+                "UPDATE tasks SET status='succeeded',finished_at=?,updated_at=? WHERE id=? AND status='verifying'",
+                (now(), now(), task["id"]),
             )
             event(db, task["batch_id"], task["id"], task["device_code"] + " · 成功，版本和参数回读一致")
         return True
     except Exception as exc:
-        transition(store, task, "failed", str(exc))
+        stage = store.one("SELECT status FROM tasks WHERE id=?", (task["id"],))["status"]
+        if stage in ("downloading", "verifying") and isinstance(exc, (ConnectionError, TimeoutError)):
+            with store.connect() as db:
+                db.execute(
+                    "UPDATE tasks SET failure_stage=status,status='unknown',error=?,finished_at=?,updated_at=? WHERE id=?",
+                    (str(exc), now(), now(), task["id"]),
+                )
+                event(db, task["batch_id"], task["id"], "下载结果未知，禁止直接重试：" + str(exc), "ERROR")
+        else:
+            transition(store, task, "failed", str(exc))
         with store.connect() as db:
             db.execute(
-                "UPDATE devices SET maintenance=1,online=NULL,updated_at=? WHERE id=?",
-                (now(), task["device_id"]),
+                "UPDATE devices SET maintenance=1,online=?,query_error=?,updated_at=? WHERE id=?",
+                (
+                    0 if stage == "preflight" and device and not device["mock_online"] else None,
+                    str(exc),
+                    now(),
+                    task["device_id"],
+                ),
             )
         return False
 
@@ -206,7 +237,10 @@ def run_batch(store, batch_id, delay=0.12):
                     event(db, batch_id, None, "当前任务已安全结束，后续任务已暂停")
                     return
                 task = dict(task)
-                db.execute("UPDATE tasks SET status='preflight',updated_at=? WHERE id=?", (now(), task["id"]))
+                db.execute(
+                    "UPDATE tasks SET status='preflight',started_at=?,updated_at=? WHERE id=?",
+                    (now(), now(), task["id"]),
+                )
                 db.execute("UPDATE devices SET maintenance=1 WHERE id=?", (task["device_id"],))
                 event(db, batch_id, task["id"], task["device_code"] + " · 预检查，已进入维护隔离")
             succeeded = execute_task(store, task, batch, delay)
@@ -216,10 +250,18 @@ def run_batch(store, batch_id, delay=0.12):
                     event(db, batch_id, task["id"], "失败后自动暂停后续任务，等待人工处理", "WARN")
 
 
-def query_devices(store, ids, delay=0.12):
+def query_devices(store, ids, delay=0.12, token=""):
     with worker_lock(store.root):
-        for device_id in ids:
-            device = store.one("SELECT * FROM devices WHERE id=?", (device_id,))
+        timeout = float(store.setting("query_timeout", "5"))
+        for device_id in dict.fromkeys(ids):
+            if token and store.setting("cancel_query") == token:
+                with store.connect() as db:
+                    event(db, None, None, "已取消剩余模拟查询")
+                break
+            rows = store.rows("SELECT * FROM devices WHERE id=?", (device_id,))
+            if not rows:
+                continue
+            device = rows[0]
             if device["current_source"] == "plc":
                 with store.connect() as db:
                     event(
@@ -231,16 +273,31 @@ def query_devices(store, ids, delay=0.12):
                     event(db, None, None, f"跳过旧型号记录 {device['code']}：仅支持 AM521", "WARN")
                 continue
             try:
+                started = time.monotonic()
+                if delay > timeout:
+                    raise TimeoutError("模拟查询超时")
                 runtime = make_adapter("mock", store, device, delay).query()
+                if time.monotonic() - started > timeout:
+                    raise TimeoutError("模拟查询超时")
                 with store.connect() as db:
                     db.execute(
-                        "UPDATE devices SET current_version=?,online=1,updated_at=? WHERE id=?",
-                        (runtime["version"], now(), device_id),
+                        "UPDATE devices SET current_version=?,online=1,query_error='',last_query_at=?,updated_at=? WHERE id=? AND ip=? AND code=? AND current_source='mock' ",
+                        (runtime["version"], now(), now(), device_id, device["ip"], device["code"]),
                     )
                     event(db, None, None, f"模拟回读 {device['code']}：{runtime['version'] or '未安装'}")
             except Exception as exc:
                 with store.connect() as db:
-                    db.execute("UPDATE devices SET online=0,updated_at=? WHERE id=?", (now(), device_id))
+                    db.execute(
+                        "UPDATE devices SET online=?,query_error=?,updated_at=? WHERE id=? AND ip=? AND code=? AND current_source='mock'",
+                        (
+                            0 if not device["mock_online"] else None,
+                            str(exc),
+                            now(),
+                            device_id,
+                            device["ip"],
+                            device["code"],
+                        ),
+                    )
                     event(db, None, None, f"模拟回读 {device['code']} 失败：{exc}", "WARN")
 
 
@@ -249,6 +306,7 @@ def main(argv=None):
     parser.add_argument("--data-dir", required=True)
     parser.add_argument("--batch")
     parser.add_argument("--query", nargs="*", type=int)
+    parser.add_argument("--token", default="")
     parser.add_argument("--upload")
     args = parser.parse_args(argv)
     store = Store(args.data_dir)
@@ -280,7 +338,7 @@ def main(argv=None):
     elif args.batch:
         run_batch(store, args.batch)
     elif args.query:
-        query_devices(store, args.query)
+        query_devices(store, args.query, token=args.token)
 
 
 if __name__ == "__main__":

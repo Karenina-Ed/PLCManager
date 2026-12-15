@@ -65,18 +65,18 @@ def main():
     )
     record = store.one("SELECT current_version,current_source,current_observation FROM devices WHERE id=2")
     if (
-        not record["current_version"].startswith("模拟-")
+        record["current_version"] != store.one("SELECT name FROM versions WHERE id=?", (version,))["name"]
         or record["current_source"] != "mock"
         or record["current_observation"] != current
     ):
-        raise RuntimeError("冻结程序的当前版本登记失败")
+        raise RuntimeError("冻结程序的上载镜像后版本被错误修改")
     verified_backup(store, current)
     report["current_program_registration"] = record
-    for name in ("gateway_bootstrap.py", "gateway_upload.py"):
+    for name in ("gateway_bootstrap.py", "gateway_upload.py", "offline_build.py"):
         if not (executable.parent / "_internal/plc_manager/vendor" / name).is_file():
             raise RuntimeError("冻结应用缺少网关只读脚本：" + name)
     report["gateway_scripts_packaged"] = True
-    Path("docs/evidence/distribution-check.json").write_text(
+    Path("docs/evidence/distribution-v4.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2), "utf-8"
     )
     print("冻结应用验收通过：六页 GUI、三台 AM521 模拟发布、模拟上载及备份校验。")

@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -126,3 +127,53 @@ def run_gateway(root, executable, request, on_event, timeout=900):
         for generated in work.glob("connection.project*"):
             generated.unlink(missing_ok=True)
     on_event({"type": "message", "message": "网关上载结束；连接模板原文件未修改"})
+
+
+def build_project(root, executable, source, expected_sha, timeout=300):
+    """只在新建的本地工作目录中执行离线构建，绝不复用上载或在线会话。"""
+    executable = validate_install(executable)
+    script = Path(__file__).parent / "vendor/offline_build.py"
+    with tempfile.TemporaryDirectory(dir=root, prefix="offline-") as temp:
+        work = Path(temp)
+        copy = work / "build.project"
+        report = work / "result.json"
+        shutil.copyfile(source, copy)
+        if sha256(copy) != expected_sha:
+            raise ValueError("工程副本与归档 SHA256 不一致")
+        env = dict(
+            os.environ, PLC_OFFLINE_COPY=str(copy), PLC_OFFLINE_REPORT=str(report), PLC_OFFLINE_BUILD="1"
+        )
+        command = f'"{executable}" --profile="InoProShop(V1.9.1.6)" --runscript="{script}"'
+        startup = subprocess.STARTUPINFO()
+        startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        startup.wShowWindow = 0
+        try:
+            process = subprocess.run(
+                command,
+                cwd=work,
+                env=env,
+                startupinfo=startup,
+                timeout=timeout,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise TimeoutError("离线构建超时，请检查厂商组件和库依赖") from exc
+        if not report.is_file():
+            raise RuntimeError("未收到 InoProShop 构建报告")
+        result = json.loads(report.read_text("utf8"))
+        check_build(result, process.returncode)
+        return result
+
+
+def check_build(report, code):
+    counts = report.get("diagnostics", {})
+    if code or report.get("error") or not report.get("opened") or "build_return" not in report:
+        raise RuntimeError(report.get("error") or "厂商工程打开或构建未完成")
+    if (
+        not counts
+        or set(counts) - {"Text", "Warning", "Information"}
+        or sum(counts.values()) != sum(report.get("message_counts", []))
+    ):
+        raise RuntimeError(f"编译存在错误或结果无法确认：{counts}")

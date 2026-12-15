@@ -90,9 +90,11 @@ class Store:
         with self.connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, 1, 2, 3):
+            if version not in (0, 1, 2, 3, 4):
                 raise ValueError("数据库版本不受支持，请使用匹配的软件版本")
             db.executescript(SCHEMA)
+            db.execute("BEGIN IMMEDIATE")
+            version = db.execute("PRAGMA user_version").fetchone()[0]
             columns = {row[1] for row in db.execute("PRAGMA table_info(devices)")}
             for name, default in (
                 ("current_source", "mock"),
@@ -101,7 +103,21 @@ class Store:
             ):
                 if name not in columns:
                     db.execute(f"ALTER TABLE devices ADD COLUMN {name} TEXT NOT NULL DEFAULT '{default}'")
-            db.execute("PRAGMA user_version=3")
+            if version < 4:
+                for table, fields in {
+                    "devices": ("last_query_at", "query_error", "name", "remarks"),
+                    "versions": ("filename", "plc_model", "review", "warnings"),
+                    "tasks": ("actual_version", "started_at", "finished_at", "failure_stage", "run_state"),
+                }.items():
+                    existing = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
+                    for field in fields:
+                        if field not in existing:
+                            db.execute(f"ALTER TABLE {table} ADD COLUMN {field} TEXT NOT NULL DEFAULT ''")
+                # 旧采集标识留在备份清单，不能当作在线变量值。
+                db.execute(
+                    "UPDATE devices SET current_version='', online=NULL WHERE current_source='plc' OR current_version='模拟-'||substr(current_fingerprint,1,12)"
+                )
+                db.execute("PRAGMA user_version=4")
 
     @contextmanager
     def connect(self):

@@ -1,0 +1,42 @@
+{
+  "messages_doc": "get_messages(self: ISystem, category: Guid) -> IList[str]\r\nget_messages(self: ISystem, category: str) -> IList[str]\r\n",
+  "opened": true,
+  "message_counts": [
+    56
+  ],
+  "build_doc": "build(self: ScriptApplication)",
+  "build_return": "None",
+  "online_methods": [
+    "Boolean get_is_logged_in()",
+    "Int32 get_timeout()",
+    "System.Collections.Generic.IList`1[System.String] get_forced_expressions()",
+    "System.Collections.Generic.IList`1[System.String] get_prepared_expressions()",
+    "System.Collections.Generic.IList`1[System.String] read_values(System.Collections.Generic.IEnumerable`1[System.String])",
+    "System.Collections.Generic.IList`1[System.String] read_values(System.String[])",
+    "System.String get_prepared_value(System.String)",
+    "System.String read_value(System.String)",
+    "Void create_boot_application()",
+    "Void force_prepared_values()",
+    "Void login(_3S.CoDeSys.OnlineUI.OnlineChangeOption, Boolean)",
+    "Void logout()",
+    "Void set_prepared_value(System.String, System.String)",
+    "Void set_timeout(Int32)",
+    "Void set_unforce_value(System.String, Boolean)",
+    "Void source_download()",
+    "Void start()",
+    "Void stop()",
+    "Void unforce_all_values()",
+    "Void write_prepared_values()",
+    "_3S.CoDeSys.Core.Online.ApplicationState get_application_state()",
+    "_3S.CoDeSys.Core.Online.OperatingState get_operation_state()"
+  ],
+  "online_factory": "create_online_application(self: IScriptOnline, application: IExtendedObject[IScriptObject]) -> IScriptOnlineApplication\r\n",
+  "online_operations": [],
+  "categories": [
+    "97f48d64-a2a3-4856-b640-75c046e37ea9"
+  ],
+  "diagnostics": {
+    "Text": 3,
+    "Warning": 53
+  }
+}

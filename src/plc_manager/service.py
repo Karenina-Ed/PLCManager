@@ -11,20 +11,23 @@ import uuid
 from collections import Counter
 from pathlib import Path
 
+from .project_parser import ProjectParser, sha256
 from .storage import canonical, event, now
 
 MODELS = ("AM521",)
 ACTIVE = ("preflight", "backing_up", "downloading", "verifying")
-FAULTS = ("", "preflight", "backing_up", "downloading", "verifying", "parameters")
+FAULTS = (
+    "",
+    "preflight",
+    "backing_up",
+    "downloading",
+    "verifying",
+    "parameters",
+    "disconnect",
+    "mismatch",
+    "stopped",
+)
 MAX_IP_BATCH = 1000
-
-
-def sha256(path):
-    digest = hashlib.sha256()
-    with Path(path).open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def payload_sha(payload):
@@ -37,6 +40,8 @@ def validate_device(values):
         raise ValueError("设备编号、IP、型号、项目和车间均为必填项")
     if len(result["code"]) > 64:
         raise ValueError("设备编号不能超过 64 个字符")
+    for field in ("name", "remarks"):
+        result[field] = str(values.get(field, "")).strip()
     address = ipaddress.ip_address(result["ip"])
     if (
         address.version != 4
@@ -220,9 +225,10 @@ class Service:
                     f"UPDATE devices SET {','.join(k + '=?' for k in value)},updated_at=? WHERE id=?",
                     (*value.values(), now(), device_id),
                 )
-                if value["ip"] != old["ip"] or value["model"] != old["model"]:
+                if any(value[key] != old[key] for key in ("ip", "model", "code")):
+                    db.execute("UPDATE mock_runtime SET version='' WHERE device_id=?", (device_id,))
                     db.execute(
-                        "UPDATE devices SET current_version='',current_source='mock',current_observation='',current_fingerprint='',online=NULL WHERE id=?",
+                        "UPDATE devices SET current_version='',current_source='mock',current_observation='',current_fingerprint='',last_query_at='',query_error='',target_version='',online=NULL WHERE id=?",
                         (device_id,),
                     )
                 # 模拟器允许空闲时设置参数；这不是实际 PLC 的参数写入接口。
@@ -290,13 +296,35 @@ class Service:
         finally:
             workbook.close()
 
-    def archive_version(self, name, author, notes, source, artifacts, mock_only=False):
+    def archive_project(self, source, author, notes, *, confirmed_sha=""):
+        info = ProjectParser().parse(source)
+        if confirmed_sha and confirmed_sha != info.sha256:
+            raise ValueError("预览后工程已变化，请重新确认")
+        if info.mismatch and not confirmed_sha:
+            raise ValueError("文件名不一致，请确认工程 SHA256")
+        name = info.version or "待确认-" + info.sha256[:16]
+        return self.archive_version(name, author, notes, source, {}, info=info)
+
+    def archive_version(self, name, author, notes, source, artifacts, mock_only=False, *, info=None):
         if not name.strip() or not author.strip() or not notes.strip():
             raise ValueError("版本名称、修改人员、修改说明不能为空")
-        if not artifacts or set(artifacts) - set(MODELS):
+        if (not artifacts and info is None) or set(artifacts) - set(MODELS):
             raise ValueError("至少提供一种受支持型号的独立构建产物")
         if self.store.rows("SELECT id FROM versions WHERE name=?", (name.strip(),)):
-            raise ValueError("版本名称已存在")
+            old = self.store.one("SELECT source_sha FROM versions WHERE name=?", (name.strip(),))
+            incoming = sha256(source)
+            if old["source_sha"] == incoming:
+                raise ValueError("版本名称已存在，重复导入")
+            with self.store.connect() as db:
+                db.execute("UPDATE versions SET review='冲突' WHERE name=?", (name.strip(),))
+                event(
+                    db,
+                    None,
+                    None,
+                    f"工程冲突：{name} 原始 {old['source_sha']} 新文件 {incoming}",
+                    "WARN",
+                )
+            raise ValueError("版本名称已存在，SHA256 冲突，已禁止发布")
         paths = {model: Path(path).resolve() for model, path in artifacts.items()}
         for path in [Path(source), *paths.values()]:
             if not path.is_file() or path.stat().st_size == 0:
@@ -311,6 +339,9 @@ class Service:
             source_target = folder / ("source" + Path(source).suffix)
             shutil.copyfile(source, source_target)
             source_hash = sha256(source_target)
+            if info and source_hash != info.sha256:
+                raise ValueError("复制期间工程已变化")
+            review = ("待确认" if not info.version or info.plc_model != "AM521" else "已解析") if info else ""
             records = []
             for model, path in paths.items():
                 target = folder / model / "Application.userprg"
@@ -332,6 +363,9 @@ class Service:
                 "notes": notes.strip(),
                 "mock_only": bool(mock_only),
                 "source_sha256": source_hash,
+                "filename": Path(source).name,
+                "plc_model": info.plc_model if info else None,
+                "warnings": info.warnings if info else [],
                 "artifacts": [{"model": r[1], "sha256": r[3], "size": r[4]} for r in records],
             }
             (folder / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), "utf-8")
@@ -364,11 +398,11 @@ class Service:
 
             git("init")
             git("add", "--all")
-            git("commit", "-m", "归档 PLC 工程与分型号构建产物")
+            git("commit", "-m", "归档 PLC 工程")
             commit = git("rev-parse", "HEAD")
             with self.store.connect() as db:
                 db.execute(
-                    "INSERT INTO versions VALUES (?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO versions(id,name,notes,author,created_at,source_path,source_sha,git_commit,mock_only,filename,plc_model,review,warnings) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         version_id,
                         name.strip(),
@@ -379,6 +413,10 @@ class Service:
                         source_hash,
                         commit,
                         int(mock_only),
+                        Path(source).name,
+                        (info.plc_model or "") if info else "",
+                        review,
+                        " / ".join(info.warnings) if info else "",
                     ),
                 )
                 db.executemany("INSERT INTO artifacts VALUES (?,?,?,?,?)", records)
@@ -390,6 +428,16 @@ class Service:
             raise
 
     def verified_artifact(self, version_id, model):
+        version = self.store.one("SELECT * FROM versions WHERE id=?", (version_id,))
+        if not version["review"] and not version["mock_only"]:
+            raise ValueError("旧工程未经内部版本解析，请先核对并重新导入")
+        if version["review"] in ("待确认", "冲突"):
+            raise ValueError("版本" + version["review"] + "，禁止发布")
+        if version["review"] == "已解析":
+            if model != "AM521" or version["plc_model"] != model:
+                raise ValueError("工程型号不兼容")
+            self.verify_version(version_id)
+            return {"path": version["source_path"], "sha256": version["source_sha"]}
         row = self.store.one("SELECT * FROM artifacts WHERE version_id=? AND model=?", (version_id, model))
         path = (self.store.root / row["path"]).resolve()
         if not path.is_relative_to(self.store.root / "versions") or sha256(path) != row["sha256"]:
@@ -402,7 +450,12 @@ class Service:
         if not path.is_relative_to(self.store.root / "versions") or sha256(path) != version["source_sha"]:
             raise ValueError("工程归档 SHA256 校验失败")
         for artifact in self.store.rows("SELECT * FROM artifacts WHERE version_id=?", (version_id,)):
-            self.verified_artifact(version_id, artifact["model"])
+            target = (self.store.root / artifact["path"]).resolve()
+            if (
+                not target.is_relative_to(self.store.root / "versions")
+                or sha256(target) != artifact["sha256"]
+            ):
+                raise ValueError("构建产物 SHA256 校验失败或路径越界")
 
     def preview(self, ids, version_id, kind="deploy", allow_isolated=False):
         if not ids:
@@ -411,14 +464,14 @@ class Service:
             raise ValueError("未知发布类型")
         version = self.store.one("SELECT * FROM versions WHERE id=?", (version_id,))
         self.verify_version(version_id)
+        artifact = self.verified_artifact(version_id, "AM521")
         result = []
         for device_id in dict.fromkeys(ids):
             device = self.store.one("SELECT * FROM devices WHERE id=?", (device_id,))
             if device["current_source"] == "plc":
-                raise ValueError(device["code"] + " 已有现场当前版本，模拟发布不能覆盖现场记录")
+                raise ValueError(device["code"] + " 已有现场备份，模拟发布不能覆盖现场记录")
             if device["model"] not in MODELS:
                 raise ValueError("仅支持 AM521；旧型号记录仅供历史追溯")
-            artifact = self.verified_artifact(version_id, device["model"])
             if device["maintenance"] and not allow_isolated:
                 raise ValueError(device["code"] + " 处于维护隔离，请使用受控失败重试或回滚")
             with self.store.connect() as db:
@@ -533,8 +586,8 @@ class Service:
             if not batch or batch[0] != "paused":
                 raise ValueError("请先暂停批次，等待当前任务结束")
             db.execute(
-                "UPDATE tasks SET status='cancelled',updated_at=? WHERE batch_id=? AND status='waiting'",
-                (now(), batch_id),
+                "UPDATE tasks SET status='cancelled',finished_at=?,updated_at=? WHERE batch_id=? AND status='waiting'",
+                (now(), now(), batch_id),
             )
             db.execute("UPDATE batches SET status='completed_errors' WHERE id=?", (batch_id,))
             event(db, batch_id, None, "人工取消剩余等待任务；已执行任务保留原状态")
@@ -554,13 +607,13 @@ class Service:
             if canonical(json.loads(runtime["parameters"])) != device["parameters"]:
                 raise ValueError("参数不一致，不能解除隔离；请通过模拟参数恢复功能处理")
             db.execute(
-                "UPDATE devices SET maintenance=0,current_version=?,online=1,updated_at=? WHERE id=?",
-                (runtime["version"], now(), device_id),
+                "UPDATE devices SET maintenance=0,current_version=?,online=1,last_query_at=?,query_error='',updated_at=? WHERE id=?",
+                (runtime["version"], now(), now(), device_id),
             )
             db.execute(
-                "UPDATE tasks SET status='reconciled',error=error || '；人工已核实',updated_at=? "
+                "UPDATE tasks SET status='reconciled',actual_version=?,run_state='RUN',error=error || '；人工已核实',updated_at=? "
                 "WHERE device_id=? AND status='unknown'",
-                (now(), device_id),
+                (runtime["version"], now(), device_id),
             )
             event(db, None, None, f"模拟隔离核实：{device['code']}；{operator}；{reason}")
 

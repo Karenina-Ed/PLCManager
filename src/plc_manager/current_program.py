@@ -38,10 +38,29 @@ def validate_current_program(runtime, files, folder, *, simulated=False):
     identity = {"model": "AM521", **{key: before[key] for key in keys}}
     fingerprint = hashlib.sha256(canonical(identity).encode("utf-8")).hexdigest()
     return {
-        "version_name": ("模拟-" if simulated else "现场-") + fingerprint[:12],
+        "backup_label": ("模拟-" if simulated else "现场-") + fingerprint[:12],
         "fingerprint": fingerprint,
         "source": "mock" if simulated else "plc",
         "runtime": runtime,
         "application_header_matches_runtime": True,
         "file_sha256": by_remote["PlcLogic/Application/Application.app"]["sha256"],
     }
+
+
+VERSION_SYMBOL = "GVL_系统.PLC版本"
+
+
+def version_status(device, archived, target=""):
+    if device["online"] == 0:
+        return "设备离线"
+    if device["query_error"]:
+        return "查询失败"
+    version = device["current_version"]
+    if not version or not device["last_query_at"]:
+        return "版本未知"
+    if version not in archived:
+        return "未归档版本"
+    target = target or device["target_version"]
+    if not target:
+        return "已归档"
+    return "已是目标版本" if target == version else "与目标版本不同"

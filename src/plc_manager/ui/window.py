@@ -4,6 +4,8 @@ import json
 import os
 import subprocess
 import sys
+import uuid
+from collections import Counter
 from datetime import datetime
 
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
@@ -25,6 +27,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QSpinBox,
     QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
@@ -34,7 +37,10 @@ from PySide6.QtWidgets import (
 
 from .. import __version__
 from ..backups import create_upload
+from ..current_program import version_status
 from ..demo import seed
+from ..gateway import DEFAULT_IDE, build_project
+from ..project_parser import ProjectParser
 from ..service import Service
 from ..worker import recover
 from .backups import BackupHistoryDialog, UploadDialog
@@ -231,7 +237,7 @@ class MainWindow(QMainWindow):
         body.addWidget(label("从一个经过核对的发布计划开始", "sectionTitle"))
         body.addWidget(
             label(
-                "01  录入设备与独立参数     →     02  归档分型号产物     →     03  预览并执行模拟发布",
+                "01  录入设备     →     02  归档 AM521 工程     →     03  预览并执行模拟发布",
                 "muted",
             )
         )
@@ -240,6 +246,9 @@ class MainWindow(QMainWindow):
         actions.addWidget(button("归档新版本", self.add_version))
         actions.addStretch()
         body.addLayout(actions)
+        self.distribution = label("")
+        self.distribution.setWordWrap(True)
+        body.addWidget(self.distribution)
         layout.addWidget(panel)
         layout.addWidget(label("最近发布", "sectionTitle"))
         self.recent = table(["创建时间", "版本", "操作人", "设备数", "批次状态"])
@@ -248,9 +257,7 @@ class MainWindow(QMainWindow):
         self.recent.doubleClicked.connect(lambda: self.nav.setCurrentRow(4))
 
     def build_devices(self):
-        layout = self.page(
-            "设备管理", "经 CPE 读取当前程序并登记现场版本；模拟查询与现场采集分别标记。"
-        )
+        layout = self.page("设备管理", "仅模拟回读版本。实机上载只保存程序镜像，在线版本接口待验证。")
         self.device_cards = cards(layout, ["设备总数", "模拟在线", "待更新设备", "维护隔离", "现场已采集"])
         actions = QHBoxLayout()
         for text, slot in (
@@ -260,7 +267,9 @@ class MainWindow(QMainWindow):
             ("删除", self.delete_devices),
             ("导入 Excel", self.import_devices),
             ("下载导入模板", self.export_template),
-            ("模拟版本回读", self.query_devices),
+            ("模拟查询选中", self.query_devices),
+            ("查询全部", lambda: self.query_devices(True)),
+            ("取消查询", self.cancel_query),
         ):
             actions.addWidget(button(text, slot, text == "添加设备"))
         actions.addStretch()
@@ -281,7 +290,21 @@ class MainWindow(QMainWindow):
             if key == "model":
                 combo.addItems(["AM521"])
             elif key == "status":
-                combo.addItems(["模拟在线", "模拟离线", "现场已读取", "未查询", "维护隔离", "待更新"])
+                combo.addItems(
+                    [
+                        "模拟在线",
+                        "模拟离线",
+                        "现场已备份",
+                        "未查询",
+                        "维护隔离",
+                        "待更新",
+                        "版本未知",
+                        "查询失败",
+                        "已是目标版本",
+                        "与目标版本不同",
+                        "未归档版本",
+                    ]
+                )
             combo.currentIndexChanged.connect(self.refresh_devices)
             self.filters[key] = combo
             filters.addWidget(combo)
@@ -297,7 +320,11 @@ class MainWindow(QMainWindow):
                 "目标版本",
                 "在线状态",
                 "维护状态",
-                "最后更新时间",
+                "最后成功查询",
+                "版本状态",
+                "最近发布",
+                "名称",
+                "备注",
             ]
         )
         for column, width in enumerate([105, 125, 90, 150, 190, 130, 110, 95, 180]):
@@ -311,8 +338,9 @@ class MainWindow(QMainWindow):
             lambda: self.selection_label.setText(f"已选 {len(selected_ids(self.devices))} 台")
         )
         footer.addWidget(button("选择待更新", self.select_outdated))
-        footer.addWidget(button("读取当前程序", self.upload_program))
+        footer.addWidget(button("上载镜像", self.upload_program))
         self.target = QComboBox()
+        self.target.currentIndexChanged.connect(self.refresh_devices)
         self.target.setMinimumWidth(145)
         footer.addWidget(self.target)
         footer.addWidget(button("预览发布计划", lambda: self.plan("deploy"), True))
@@ -321,14 +349,15 @@ class MainWindow(QMainWindow):
         layout.addLayout(footer)
 
     def build_versions(self):
-        layout = self.page("版本仓库", "工程构建版本与现场采集版本均可追溯；现场程序镜像不能直接作为发布包。")
+        layout = self.page("版本仓库", "工程构建版本与程序镜像均可追溯；现场程序镜像不能直接作为发布包。")
         actions = QHBoxLayout()
         actions.addWidget(button("归档新版本", self.add_version, True))
         actions.addWidget(button("验证完整性", self.verify_version))
-        actions.addWidget(button("现场版本 / 历史备份", self.show_backups))
+        actions.addWidget(button("离线构建检查", self.build_project_copy))
+        actions.addWidget(button("镜像标识 / 历史备份", self.show_backups))
         actions.addStretch()
         layout.addLayout(actions)
-        self.versions = table(["版本", "兼容型号（声明）", "修改人员", "归档时间", "修改说明", "用途"])
+        self.versions = table(["版本", "工程型号", "修改人员", "归档时间", "修改说明", "用途"])
         for col, width in enumerate([110, 160, 100, 180, 280, 100]):
             self.versions.setColumnWidth(col, width)
         self.versions.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -337,10 +366,10 @@ class MainWindow(QMainWindow):
         self.version_detail = QPlainTextEdit()
         self.version_detail.setReadOnly(True)
         self.version_detail.setMaximumHeight(200)
-        self.version_detail.setPlaceholderText("选择版本查看工程哈希、Git 提交及每个型号的产物哈希。")
+        self.version_detail.setPlaceholderText("选择版本查看工程哈希、Git 提交及发布记录。")
         layout.addWidget(self.version_detail)
-        layout.addWidget(label("现场采集版本 · 双击查看标识、日志并导出", "sectionTitle"))
-        self.observed_versions = table(["现场版本", "来源", "采集设备 / CPE", "采集时间", "操作人"])
+        layout.addWidget(label("程序镜像 · 双击查看标识、日志并导出", "sectionTitle"))
+        self.observed_versions = table(["镜像标识", "来源", "采集设备 / CPE", "采集时间", "操作人"])
         for column, width in enumerate((200, 100, 260, 180)):
             self.observed_versions.setColumnWidth(column, width)
         self.observed_versions.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -370,7 +399,20 @@ class MainWindow(QMainWindow):
             actions.addWidget(button(text, slot))
         actions.addStretch()
         layout.addLayout(actions)
-        self.tasks = table(["设备", "型号", "执行状态", "执行前版本", "错误 / 隔离原因"])
+        self.tasks = table(
+            [
+                "设备",
+                "型号",
+                "执行状态",
+                "执行前版本",
+                "回读版本",
+                "运行状态",
+                "开始",
+                "结束",
+                "失败阶段",
+                "错误 / 隔离原因",
+            ]
+        )
         for col, width in enumerate([120, 100, 170, 130]):
             self.tasks.setColumnWidth(col, width)
         layout.addWidget(self.tasks, 1)
@@ -402,14 +444,21 @@ class MainWindow(QMainWindow):
         form.setContentsMargins(24, 24, 24, 24)
         form.setSpacing(18)
         form.addRow("当前环境", label("发布：模拟 / 程序采集：模拟或实机只读", "badge"))
-        form.addRow("生产接口", label("当前程序与版本：网关只读 / 下载及恢复：禁止"))
+        form.addRow("生产接口", label("程序镜像：网关只读 / 下载及恢复：禁止"))
         self.operator = QLineEdit(self.store.setting("operator", ""))
         form.addRow("默认操作人", self.operator)
+        self.ide = QLineEdit(self.store.setting("inopro_ide_path", DEFAULT_IDE))
+        form.addRow("InoProShop 路径", self.ide)
+        form.addRow("只读上载网关", label("设备 CPE IP · 端口 1217 · 节点 0000"))
         path = QLineEdit(str(self.store.root))
         path.setReadOnly(True)
         form.addRow("数据目录", path)
         form.addRow("发布策略", label("逐台执行；参数先备份后校验；失败暂停后续任务"))
-        form.addRow("版本查询", label("仅模拟回读；真实运行版本字段和协议尚未验证"))
+        self.timeout = QSpinBox()
+        self.timeout.setRange(1, 120)
+        self.timeout.setValue(int(self.store.setting("query_timeout", "5")))
+        form.addRow("模拟查询超时（秒）", self.timeout)
+        form.addRow("查询与发布并发", label("串行（1） · 实机变量读取和下载尚未验证"))
         form.addRow(button("保存设置", self.save_settings, True))
         layout.addWidget(panel)
         layout.addWidget(label("本地验证工具", "sectionTitle"))
@@ -449,7 +498,12 @@ class MainWindow(QMainWindow):
                 callback(result)
 
         job.done.connect(done)
-        job.failed.connect(self.error)
+
+        def failed(message):
+            self.refresh()
+            self.error(message)
+
+        job.failed.connect(failed)
         job.finished.connect(lambda: self.jobs.remove(job))
         job.finished.connect(job.deleteLater)
         job.start()
@@ -472,7 +526,7 @@ class MainWindow(QMainWindow):
                 (
                     row["id"],
                     (
-                        current["version_name"],
+                        current.get("backup_label", current.get("version_name", "")),
                         "实机只读" if current["source"] == "plc" else "模拟",
                         row["device_code"] + " / " + row["ip"],
                         local_time(row["created_at"]),
@@ -485,7 +539,8 @@ class MainWindow(QMainWindow):
         chosen = self.target.currentData()
         self.target.clear()
         for version in versions:
-            self.target.addItem(version["name"], version["id"])
+            if version["review"] == "已解析" or (version["mock_only"] and not version["review"]):
+                self.target.addItem(version["name"], version["id"])
         index = self.target.findData(chosen)
         if index >= 0:
             self.target.setCurrentIndex(index)
@@ -496,7 +551,8 @@ class MainWindow(QMainWindow):
                     v["id"],
                     (
                         v["name"],
-                        " / ".join(
+                        v["plc_model"]
+                        or " / ".join(
                             a["model"]
                             for a in self.store.rows(
                                 "SELECT model FROM artifacts WHERE version_id=? ORDER BY model", (v["id"],)
@@ -505,7 +561,7 @@ class MainWindow(QMainWindow):
                         v["author"],
                         local_time(v["created_at"]),
                         v["notes"],
-                        "仅模拟示例" if v["mock_only"] else "待现场验证",
+                        v["review"] or ("仅模拟示例" if v["mock_only"] else "旧归档"),
                     ),
                 )
                 for v in versions
@@ -556,11 +612,28 @@ class MainWindow(QMainWindow):
     def refresh_devices(self):
         if not hasattr(self, "devices"):
             return
-        devices = self.store.rows("SELECT * FROM devices ORDER BY code")
+        devices = self.store.rows(
+            "SELECT d.*, (SELECT status FROM tasks t WHERE t.device_id=d.id ORDER BY t.id DESC LIMIT 1) AS latest FROM devices d ORDER BY code"
+        )
+        archived = {
+            v["name"]
+            for v in self.store.rows(
+                "SELECT name FROM versions WHERE review='已解析' OR (mock_only=1 AND review='')"
+            )
+        }
+        target = self.target.currentText() if hasattr(self, "target") else ""
+        distribution = Counter(
+            d["current_version"] or "未知" for d in devices if d["online"] and d["last_query_at"]
+        )
+        covered = distribution.get(target, 0)
+        self.distribution.setText(
+            f"模拟目标覆盖 {covered}/{len(devices)}   ·   "
+            + "   /   ".join(f"{v} × {n}" for v, n in distribution.most_common(8))
+        )
         numbers = (
             len(devices),
             sum(d["online"] == 1 and d["current_source"] != "plc" for d in devices),
-            sum(bool(d["target_version"]) and d["target_version"] != d["current_version"] for d in devices),
+            sum(bool(target) and target != d["current_version"] for d in devices),
             sum(d["maintenance"] for d in devices),
             sum(d["current_source"] == "plc" for d in devices),
         )
@@ -591,13 +664,24 @@ class MainWindow(QMainWindow):
                 continue
             status = "未查询" if d["online"] is None else ("模拟在线" if d["online"] else "模拟离线")
             if d["current_source"] == "plc":
-                status = "现场已读取"
+                status = "现场已备份"
+            if d["query_error"] and d["online"] is None:
+                status = "查询失败"
             state = self.filters["status"].currentText()
-            if state in ("模拟在线", "模拟离线", "未查询", "现场已读取") and status != state:
+            if state in (
+                "设备离线",
+                "版本未知",
+                "查询失败",
+                "已是目标版本",
+                "与目标版本不同",
+                "未归档版本",
+            ) and state != version_status(d, archived, target):
+                continue
+            if state in ("模拟在线", "模拟离线", "未查询", "现场已备份") and status != state:
                 continue
             if state == "维护隔离" and not d["maintenance"]:
                 continue
-            if state == "待更新" and (not d["target_version"] or d["target_version"] == d["current_version"]):
+            if state == "待更新" and (not target or target == d["current_version"]):
                 continue
             rows.append(
                 (
@@ -607,11 +691,17 @@ class MainWindow(QMainWindow):
                         d["ip"],
                         d["model"],
                         d["project"] + " / " + d["workshop"],
-                        d["current_version"] or "未知",
-                        d["target_version"] or "—",
+                        (d["current_version"] + ("" if d["online"] else "（历史）"))
+                        if d["current_version"]
+                        else "未知",
+                        target or d["target_version"] or "—",
                         status,
                         "维护隔离" if d["maintenance"] else "正常",
-                        local_time(d["updated_at"]),
+                        local_time(d["last_query_at"]) if d["last_query_at"] else "—",
+                        version_status(d, archived, target),
+                        STATES.get(d["latest"], "—"),
+                        d["name"],
+                        d["remarks"],
                     ),
                 )
             )
@@ -651,6 +741,11 @@ class MainWindow(QMainWindow):
                         t["model"],
                         STATES[t["status"]],
                         t["previous_version"] or "未知",
+                        t["actual_version"] or "—",
+                        t["run_state"] or "—",
+                        local_time(t["started_at"]) if t["started_at"] else "—",
+                        local_time(t["finished_at"]) if t["finished_at"] else "—",
+                        STATES.get(t["failure_stage"], "—"),
                         t["error"],
                     ),
                 )
@@ -825,18 +920,43 @@ class MainWindow(QMainWindow):
 
             self.guarded(save)
 
-    def query_devices(self):
-        ids = selected_ids(self.devices)
+    def cancel_query(self):
+        if getattr(self, "query_token", None):
+            self.store.set_setting("cancel_query", self.query_token)
+            self.statusBar().showMessage("已请求取消尚未开始的查询")
+
+    def query_devices(self, all_devices=False):
+        ids = (
+            [d["id"] for d in self.store.rows("SELECT id FROM devices")]
+            if all_devices
+            else selected_ids(self.devices)
+        )
         if not ids:
             self.error("请先选择要查询的设备")
             return
-        self.guarded(lambda: self.start_worker(["--query", *map(str, ids)]))
+
+        def launch():
+            token = uuid.uuid4().hex
+            self.start_worker(["--token", token, "--query", *map(str, ids)])
+            self.query_token = token
+
+        self.guarded(launch)
 
     def add_version(self):
-        dialog = VersionDialog(self)
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            values = dialog.values()
-            self.background("归档工程与产物", lambda: self.service.archive_version(*values))
+        path, _ = QFileDialog.getOpenFileName(self, "选择 AM521 工程", "", "工程文件 (*.project)")
+        if not path:
+            return
+
+        def show(info):
+            dialog = VersionDialog(info, self)
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                author, notes = dialog.author.text(), dialog.notes.toPlainText()
+                self.background(
+                    "归档原始工程",
+                    lambda: self.service.archive_project(path, author, notes, confirmed_sha=info.sha256),
+                )
+
+        self.background("解析工程", lambda: ProjectParser().parse(path), show)
 
     def version_details(self):
         ids = selected_ids(self.versions)
@@ -845,12 +965,44 @@ class MainWindow(QMainWindow):
         version = self.store.one("SELECT * FROM versions WHERE id=?", (ids[0],))
         artifacts = self.store.rows("SELECT * FROM artifacts WHERE version_id=?", (ids[0],))
         lines = [
+            "原始文件  " + version["filename"] + "  " + version["warnings"],
             "Git 提交  " + version["git_commit"],
             "工程 SHA256  " + version["source_sha"],
             "归档目录  " + str(self.store.root / "versions" / version["id"]),
         ]
         lines += [f"{a['model']}  {a['size']} 字节  SHA256 {a['sha256']}" for a in artifacts]
+        lines.extend(
+            f"{b['created_at']}  {b['operator']}  {STATES.get(b['status'], b['status'])}"
+            for b in self.store.rows(
+                "SELECT * FROM batches WHERE version_id=? ORDER BY created_at DESC", (ids[0],)
+            )
+        )
         self.version_detail.setPlainText("\n".join(lines))
+
+    def build_project_copy(self):
+        ids = selected_ids(self.versions)
+        if not ids:
+            return self.error("请选择已解析的 AM521 工程")
+
+        def build():
+            version = self.store.one("SELECT * FROM versions WHERE id=?", (ids[0],))
+            if version["review"] != "已解析":
+                raise ValueError("只允许构建已解析且无冲突的 AM521 工程")
+            self.service.verify_version(ids[0])
+            return build_project(
+                self.store.root,
+                self.store.setting("inopro_ide_path", DEFAULT_IDE),
+                self.store.root / version["source_path"],
+                version["source_sha"],
+            )
+
+        def show(report):
+            warnings = report["diagnostics"].get("Warning", 0)
+            QMessageBox.information(
+                self, "离线构建", f"未报告编译错误，警告 {warnings} 条。未连接 PLC，未下载。"
+            )
+
+        self.background("使用工程副本离线构建", build, show)
 
     def verify_version(self):
         ids = selected_ids(self.versions)
@@ -870,7 +1022,11 @@ class MainWindow(QMainWindow):
         self.devices.clearSelection()
         target = self.target.currentText()
         for row in range(self.devices.rowCount()):
-            if self.devices.item(row, 4).text() != target and self.devices.item(row, 7).text() == "正常":
+            if (
+                self.devices.item(row, 4).text() != target
+                and self.devices.item(row, 7).text() == "正常"
+                and self.devices.item(row, 6).text() != "现场已备份"
+            ):
                 for col in range(self.devices.columnCount()):
                     self.devices.item(row, col).setSelected(True)
 
@@ -1007,6 +1163,8 @@ class MainWindow(QMainWindow):
             self.guarded(save)
 
     def save_settings(self):
+        self.store.set_setting("inopro_ide_path", self.ide.text().strip())
+        self.store.set_setting("query_timeout", str(self.timeout.value()))
         self.store.set_setting("operator", self.operator.text().strip())
         self.statusBar().showMessage("设置已保存")
 

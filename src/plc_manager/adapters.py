@@ -45,9 +45,16 @@ class MockAdapter:
                     (canonical({"模拟参数被改变": True}), self.device["id"]),
                 )
 
+        if self.device["mock_fault"] == "disconnect":
+            raise ConnectionError("模拟下载期间连接中断")
+        return True
+
     def verify(self):
         self.check("verifying")
-        return self.query()
+        result = self.query()
+        if self.device["mock_fault"] == "mismatch":
+            result["version"] = "模拟异常版本"
+        return {**result, "run_state": "RUN" if self.device["mock_fault"] != "stopped" else "STOP"}
 
 
 def make_adapter(environment, store, device, delay=0.12):

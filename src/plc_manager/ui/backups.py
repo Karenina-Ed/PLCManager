@@ -73,7 +73,7 @@ class UploadDialog(QDialog):
         template_browse.clicked.connect(self.choose_template)
         template_row.addWidget(template_browse)
         form.addRow("AM521 连接模板", template_row)
-        self.template.setPlaceholderText("仅用于建立连接；版本来自 PLC 实机读取")
+        self.template.setPlaceholderText("仅用于建立连接，不作为版本依据")
         self.username, self.password = QLineEdit(), QLineEdit()
         self.username.setPlaceholderText("可选；留空时不发起登录")
         self.password.setEchoMode(QLineEdit.EchoMode.Password)
@@ -98,8 +98,8 @@ class UploadDialog(QDialog):
 
     def update_note(self):
         self.note.setText(
-            "读取当前应用标识和程序文件，核对一致后归档并更新这辆车的当前版本。"
-            "连接模板仅用于通信；没有文本版本号时生成现场版本标识。程序镜像不是可编辑工程。"
+            "读取当前应用标识和程序文件，核对一致后归档程序镜像。"
+            "连接模板仅用于通信；上载不会读取 PLC版本 变量。程序镜像不是可编辑工程。"
             if self.kind.currentData() == "current"
             else "读取 PLC 中已有历史备份到本地；历史备份不会更新车辆当前版本，也不代表当前运行程序。"
         )
@@ -168,17 +168,17 @@ class BackupHistoryDialog(QDialog):
     def __init__(self, store, parent=None, selected=None):
         super().__init__(parent)
         self.store, self.selected = store, selected
-        self.setWindowTitle("PLC 现场版本与历史备份")
+        self.setWindowTitle("PLC 镜像标识与历史备份")
         self.resize(1100, 680)
         layout = QVBoxLayout(self)
         note = QLabel(
-            "现场版本来自 PLC 实机标识与程序文件校验；历史备份单独标记。只有已完成校验的归档才允许导出。"
+            "镜像标识来自 PLC 实机标识与程序文件校验；历史备份单独标记。只有已完成校验的归档才允许导出。"
         )
         note.setWordWrap(True)
         layout.addWidget(note)
         self.table = QTableWidget(0, 7)
         self.table.setHorizontalHeaderLabels(
-            ["设备 / IP", "环境", "读取内容", "状态", "创建时间（UTC）", "操作人", "现场版本"]
+            ["设备 / IP", "环境", "读取内容", "状态", "创建时间（UTC）", "操作人", "镜像标识"]
         )
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
@@ -218,6 +218,7 @@ class BackupHistoryDialog(QDialog):
         self.table.blockSignals(True)
         self.table.setRowCount(len(self.rows))
         for index, row in enumerate(self.rows):
+            current = json.loads(row["metadata"]).get("current_program") or {}
             values = [
                 f"{row['device_code']} / {row['ip']}",
                 "真实只读" if row["environment"] == "production_readonly" else "模拟",
@@ -225,7 +226,7 @@ class BackupHistoryDialog(QDialog):
                 states.get(row["status"], row["status"]),
                 row["created_at"][:19].replace("T", " "),
                 row["operator"],
-                (json.loads(row["metadata"]).get("current_program") or {}).get("version_name", ""),
+                current.get("backup_label", current.get("version_name", "")),
             ]
             for col, value in enumerate(values):
                 item = QTableWidgetItem(value)
@@ -251,7 +252,7 @@ class BackupHistoryDialog(QDialog):
         if current:
             runtime = current["runtime"]["after"]
             text = (
-                f"当前版本：{current['version_name']}\n版本指纹：{current['fingerprint']}\n"
+                f"镜像标识：{current.get('backup_label', current.get('version_name', ''))}\n镜像指纹：{current['fingerprint']}\n"
                 f"应用：{runtime['application']} / 状态：{runtime['state']}\n"
                 f"代码标识：{runtime['code_guid']}\n数据标识：{runtime['data_guid']}\n"
                 "采集时程序文件头与运行标识一致；不是可编辑工程或已验证可发布包。\n\n"

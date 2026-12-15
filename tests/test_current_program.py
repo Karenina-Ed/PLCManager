@@ -74,7 +74,7 @@ def test_current_program_registered_with_stable_identity_and_archive(store, devi
             assert set(archive.namelist()) == {"manifest.json", "Application.app", "Application.crc"}
         versions.append(saved["current_version"])
     assert versions[0] == versions[1]
-    assert versions[0].startswith("现场-")
+    assert versions == ["", ""]
 
 
 @pytest.mark.parametrize(
@@ -138,7 +138,7 @@ def test_mock_current_program_remains_explicitly_simulated(store, device):
     task = create_upload(store, device, "mock", "current", "测试")
     assert run_upload(store, task)
     row = store.one("SELECT * FROM devices")
-    assert row["current_source"] == "mock" and row["current_version"].startswith("模拟-")
+    assert row["current_source"] == "mock" and row["current_version"] == ""
 
 
 def test_version_two_migration_preserves_existing_device(store, device):
@@ -156,7 +156,7 @@ def test_current_program_default_and_history_are_clear(qtbot, store, device):
     dialog = UploadDialog(store, store.one("SELECT * FROM devices"), lambda *args: None)
     qtbot.addWidget(dialog)
     assert dialog.kind.currentData() == "current"
-    assert "更新这辆车的当前版本" in dialog.note.text()
+    assert "上载不会读取 PLC版本" in dialog.note.text()
     dialog.kind.setCurrentIndex(1)
     assert "不会更新" in dialog.note.text()
     task = create_upload(store, device, "production_readonly", "current", "工程师")
@@ -169,4 +169,4 @@ def test_current_program_default_and_history_are_clear(qtbot, store, device):
     qtbot.addWidget(window)
     assert window.observed_versions.rowCount() == 1
     assert window.observed_versions.item(0, 0).text().startswith("现场-")
-    assert window.devices.item(0, 6).text() == "现场已读取"
+    assert window.devices.item(0, 6).text() == "现场已备份"
