@@ -115,10 +115,14 @@ connection, created_gateway = None, None
 success = False
 try:
     emit("message", message=u"只读网关脚本已启动")
-    if request.get("mode") != "upload" or request.get("route") != {"transport": "inopro_gateway", "port": 1217, "node": "0000"}:
+    if request.get("mode") not in ("upload","read_version") or request.get("route") != {"transport": "inopro_gateway", "port": 1217, "node": "0000"}:
         raise ValueError("只读网关请求无效")
     roots = {"current": "PlcLogic/Application", "download": "Application_bak_download", "online": "Application_bak_online"}
-    backup_root = roots[request["kind"]]
+    reading_version = request["mode"] == "read_version"
+    if reading_version and request["kind"] != "version":
+        raise ValueError(u"变量查询请求无效")
+    if not reading_version:
+        backup_root = roots[request["kind"]]
     project = projects.open(request["template"])
     emit("message", message=u"已打开临时连接模板")
     devices = [x for x in project.get_children() if getattr(x, "is_device", False)]
@@ -139,12 +143,16 @@ try:
     config = device.get_device_communication_settings()
     if config.device_address != "0000" or config.gateway_guid != gateway.guid:
         raise ValueError("临时工程连接参数未生效")
+    if reading_version:
+        execfile(os.path.join(os.path.dirname(__file__), "version_read.py"))
+        prepared = prepare_version_reader(project, online, os.path.dirname(request["template"]))
     if username:
         online.set_specific_credentials(device, username, password)
     emit("message", message=u"通过 CPE %s:1217 连接节点 0000" % request["ip"])
     connection = online.create_online_device(device)
     connection.connect()
     if not connection.connected:
+        emit("offline")
         raise ValueError("网关设备连接未完成")
     raw = connection.GetType().GetField("OnlineDevice", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(connection)
     device_name, vendor_name, node_name = clr.Reference[String](), clr.Reference[String](), clr.Reference[String]()
@@ -159,43 +167,51 @@ try:
     emit("identity", model="AM521-0808TP/TN", source="plc_GetTargetIdent", platform=str(device_name.Value),
          cpe_ip=request["ip"], node="0000", device_id=str(target_id.Id), version=str(target_id.Version),
          vendor=str(vendor_name.Value), node_name=str(node_name.Value))
-    emit("backups", root=backup_root, verification="double-read-sha256")
-    snapshots, files = {}, []
-    if request['kind'] == 'current':
-        runtime_before = runtime_snapshot()
-        emit('message', message=u'已读取当前应用标识，读取程序文件后将再次核对')
-        selected = [x for x in listing(backup_root) if x[0] in ('Application.app', 'Application.crc')]
-        if len(selected) != 2 or any(x[2] != 0 or x[1] <= 0 for x in selected) or sum(x[1] for x in selected) > 512 * 1024 * 1024:
-            raise ValueError('当前程序文件缺失、类型错误或超过大小限制')
-        snapshots[backup_root] = selected
-        files = [(backup_root+'/'+x[0], x[1]) for x in selected]
+    if reading_version:
+        before = runtime_snapshot()
+        value = read_version(*prepared)
+        after = runtime_snapshot()
+        if before != after:
+            raise ValueError(u"读取期间应用或运行状态发生变化，丢弃本次结果")
+        emit("version", symbol=VERSION_SYMBOL, value=value)
     else:
-        collect(backup_root)
-    if not files:
-        raise ValueError("PLC 中所选备份目录没有文件")
-    emit("files", count=len(files))
-    for index, (remote, size) in enumerate(files):
-        emit("message", message=u"正在上载并二次读取校验文件 %d/%d" % (index + 1, len(files)))
-        local = os.path.join(request["output"], "%03d.bin" % index)
-        check = local + ".verify"
-        upload(remote, local)
-        upload(remote, check)
-        checksum = digest(local)
-        if os.path.getsize(local) != size or os.path.getsize(check) != size or digest(check) != checksum:
-            raise ValueError("两次读取的文件内容或目录长度不一致，拒绝归档")
-        os.remove(check)
-        emit("file", index=index, remote=remote, size=size, sha256=checksum, verification="double-read-sha256")
-    for path, entries in snapshots.items():
-        observed = listing(path)
+        emit("backups", root=backup_root, verification="double-read-sha256")
+        snapshots, files = {}, []
         if request['kind'] == 'current':
-            observed = [x for x in observed if x[0] in ('Application.app', 'Application.crc')]
-        if observed != entries:
-            raise ValueError("读取期间备份目录发生变化，拒绝归档")
-    if request['kind'] == 'current':
-        runtime_after = runtime_snapshot()
-        if any(runtime_before[key] != runtime_after[key] for key in ('application', 'code_guid', 'data_guid')):
-            raise ValueError('上载期间当前运行程序发生变化，未登记版本')
-        emit('runtime', before=runtime_before, after=runtime_after)
+            runtime_before = runtime_snapshot()
+            emit('message', message=u'已读取当前应用标识，读取程序文件后将再次核对')
+            selected = [x for x in listing(backup_root) if x[0] in ('Application.app', 'Application.crc')]
+            if len(selected) != 2 or any(x[2] != 0 or x[1] <= 0 for x in selected) or sum(x[1] for x in selected) > 512 * 1024 * 1024:
+                raise ValueError('当前程序文件缺失、类型错误或超过大小限制')
+            snapshots[backup_root] = selected
+            files = [(backup_root+'/'+x[0], x[1]) for x in selected]
+        else:
+            collect(backup_root)
+        if not files:
+            raise ValueError("PLC 中所选备份目录没有文件")
+        emit("files", count=len(files))
+        for index, (remote, size) in enumerate(files):
+            emit("message", message=u"正在上载并二次读取校验文件 %d/%d" % (index + 1, len(files)))
+            local = os.path.join(request["output"], "%03d.bin" % index)
+            check = local + ".verify"
+            upload(remote, local)
+            upload(remote, check)
+            checksum = digest(local)
+            if os.path.getsize(local) != size or os.path.getsize(check) != size or digest(check) != checksum:
+                raise ValueError("两次读取的文件内容或目录长度不一致，拒绝归档")
+            os.remove(check)
+            emit("file", index=index, remote=remote, size=size, sha256=checksum, verification="double-read-sha256")
+        for path, entries in snapshots.items():
+            observed = listing(path)
+            if request['kind'] == 'current':
+                observed = [x for x in observed if x[0] in ('Application.app', 'Application.crc')]
+            if observed != entries:
+                raise ValueError("读取期间备份目录发生变化，拒绝归档")
+        if request['kind'] == 'current':
+            runtime_after = runtime_snapshot()
+            if any(runtime_before[key] != runtime_after[key] for key in ('application', 'code_guid', 'data_guid')):
+                raise ValueError('上载期间当前运行程序发生变化，未登记版本')
+            emit('runtime', before=runtime_before, after=runtime_after)
     success = True
 except Exception as exc:
     message = unicode(exc)

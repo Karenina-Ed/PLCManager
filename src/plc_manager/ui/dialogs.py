@@ -37,13 +37,13 @@ def buttons(dialog, layout):
 
 
 class DeviceDialog(QDialog):
-    def __init__(self, device=None, parent=None, *, on_save=None):
+    def __init__(self, device=None, parent=None, *, on_save=None, debug=False):
         super().__init__(parent)
         self._on_save = on_save
         self._saved = False
         device = device or {}
         self.setWindowTitle("编辑设备" if device else "添加设备")
-        self.resize(510, 550)
+        self.resize(510, 550 if debug else 380)
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("AM521 · CPE 网关 1217 → 节点 0000 · 保存时不连接 PLC"))
         form = QFormLayout()
@@ -91,6 +91,9 @@ class DeviceDialog(QDialog):
             self.fault.addItem(label, value)
         self.fault.setCurrentIndex(FAULTS.index(device.get("mock_fault", "")))
         form.addRow("故障注入", self.fault)
+        if not debug:
+            for field in (self.parameters, self.online, self.fault):
+                form.setRowVisible(field, False)
         layout.addLayout(form)
         buttons(self, layout)
 
@@ -248,3 +251,48 @@ class PlanDialog(QDialog):
         self.operator.textChanged.connect(validate)
         self.reason.textChanged.connect(validate)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
+
+
+class QueryDialog(QDialog):
+    """确认本次只读连接范围，账号仅通过工作进程管道传递。"""
+
+    def __init__(self, targets, all_devices, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("刷新实机版本")
+        self.setMinimumWidth(480)
+        layout = QVBoxLayout(self)
+        scope = "全部设备，包含筛选隐藏项" if all_devices else "选中设备"
+        layout.addWidget(QLabel(f"{scope} · {len(targets)} 台 · 读取 GVL_系统.PLC版本"))
+        listing = QTextEdit()
+        listing.setReadOnly(True)
+        listing.setPlainText("\n".join(f"{d['code']}    {d['ip']}    {d['model']}" for d in targets))
+        listing.setFixedHeight(min(165, 34 + 24 * len(targets)))
+        layout.addWidget(listing)
+        layout.addWidget(QLabel("仅连接已获授权的设备。不会上载程序或执行下载。"))
+        self.auth = QCheckBox("需要 PLC 账号认证")
+        layout.addWidget(self.auth)
+        self.user = QLineEdit()
+        self.password = QLineEdit()
+        self.user.setMaxLength(128)
+        self.password.setMaxLength(256)
+        self.password.setEchoMode(QLineEdit.EchoMode.Password)
+        for field, title in ((self.user, "用户名"), (self.password, "密码（仅本次使用）")):
+            field.setPlaceholderText(title)
+            layout.addWidget(field)
+            field.hide()
+            self.auth.toggled.connect(field.setVisible)
+        box = buttons(self, layout)
+        box.button(QDialogButtonBox.StandardButton.Ok).setText("确认只读连接")
+
+    def accept(self):
+        if self.auth.isChecked() and not self.user.text().strip():
+            self.user.setFocus()
+            return
+        super().accept()
+
+    def credentials(self):
+        if not self.auth.isChecked():
+            return {}
+        result = {"username": self.user.text().strip(), "password": self.password.text()}
+        self.password.clear()
+        return result

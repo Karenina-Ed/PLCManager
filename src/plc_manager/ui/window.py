@@ -12,6 +12,7 @@ from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QCheckBox,
     QComboBox,
     QDialog,
     QFileDialog,
@@ -23,6 +24,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QProgressBar,
@@ -42,10 +44,10 @@ from ..demo import seed
 from ..gateway import DEFAULT_IDE, build_project
 from ..project_parser import ProjectParser
 from ..service import Service
-from ..worker import recover
+from ..worker import query_targets, recover
 from .backups import BackupHistoryDialog, UploadDialog
 from .batch_devices import BatchDeviceDialog
-from .dialogs import DeviceDialog, PlanDialog, ReasonDialog, VersionDialog
+from .dialogs import DeviceDialog, FileField, PlanDialog, QueryDialog, ReasonDialog, VersionDialog
 from .theme import STYLE
 
 STATES = {
@@ -130,9 +132,9 @@ def fill(widget, rows):
             item = QTableWidgetItem(str(value))
             item.setData(Qt.ItemDataRole.UserRole, identity)
             item.setToolTip(str(value))
-            if value in ("成功", "模拟在线", "全部成功"):
+            if value in ("成功", "实机在线", "全部成功"):
                 item.setForeground(QColor("#13825f"))
-            elif "隔离" in str(value) or value == "模拟离线":
+            elif "隔离" in str(value) or value in ("实机离线", "查询失败"):
                 item.setForeground(QColor("#c5503f"))
             widget.setItem(row, col, item)
     widget.setSortingEnabled(True)
@@ -195,7 +197,8 @@ class MainWindow(QMainWindow):
         self.nav.addItems(["概览", "设备管理", "版本仓库", "批量发布", "发布历史", "系统设置"])
         side.addWidget(self.nav, 1)
         side.addWidget(label("●  发布：模拟环境", "badge"))
-        side.addWidget(label("上载：模拟 / 真实只读", "muted"))
+        self.upload_badge = label("", "muted")
+        side.addWidget(self.upload_badge)
         side.addWidget(label(f"v{__version__}   /   独立桌面应用", "muted"))
         shell.addWidget(sidebar)
         self.stack = QStackedWidget()
@@ -229,7 +232,7 @@ class MainWindow(QMainWindow):
         layout = self.page(
             "设备与程序，一目了然", "集中管理 OHT PLC 工程，按型号归档，在受控流程中验证每一次发布。"
         )
-        self.overview_cards = cards(layout, ["设备总数", "模拟在线", "待更新设备", "维护隔离", "现场已采集"])
+        self.overview_cards = cards(layout, ["设备总数", "实机在线", "待更新设备", "维护隔离", "现场已采集"])
         panel = QFrame()
         panel.setObjectName("card")
         body = QVBoxLayout(panel)
@@ -257,22 +260,34 @@ class MainWindow(QMainWindow):
         self.recent.doubleClicked.connect(lambda: self.nav.setCurrentRow(4))
 
     def build_devices(self):
-        layout = self.page("设备管理", "仅模拟回读版本。实机上载只保存程序镜像，在线版本接口待验证。")
-        self.device_cards = cards(layout, ["设备总数", "模拟在线", "待更新设备", "维护隔离", "现场已采集"])
+        layout = self.page("设备管理", "刷新版本将只读连接所选 PLC，未选择时查询全部。批量下载仍为模拟。")
+        self.device_cards = cards(layout, ["设备总数", "实机在线", "实机离线", "版本不一致"])
         actions = QHBoxLayout()
-        for text, slot in (
-            ("添加设备", self.add_device),
-            ("按 CPE IP 批量添加", self.add_devices_by_ip),
-            ("编辑", self.edit_device),
-            ("删除", self.delete_devices),
-            ("导入 Excel", self.import_devices),
-            ("下载导入模板", self.export_template),
-            ("模拟查询选中", self.query_devices),
-            ("查询全部", lambda: self.query_devices(True)),
-            ("取消查询", self.cancel_query),
+        self.add_button = QPushButton("添加设备")
+        self.add_button.setObjectName("addDevice")
+        self.add_button.setMinimumWidth(174)
+        menu = QMenu(self.add_button)
+        menu.setMinimumWidth(174)
+        menu.addAction("单台添加", self.add_device)
+        menu.addAction("按 CPE IP 批量添加", self.add_devices_by_ip)
+        menu.addAction("从 Excel 导入…", self.import_devices)
+        self.add_button.setMenu(menu)
+        self.refresh_button = button("刷新版本", self.query_devices)
+        self.cancel_button = button("取消查询", self.cancel_query)
+        self.cancel_button.hide()
+        self.upload_button = button("上载程序", self.upload_program)
+        self.download_button = button("批量下载（模拟）", lambda: self.choose_release("deploy"))
+        for item in (
+            self.add_button,
+            self.refresh_button,
+            self.cancel_button,
+            self.upload_button,
+            self.download_button,
         ):
-            actions.addWidget(button(text, slot, text == "添加设备"))
+            actions.addWidget(item)
         actions.addStretch()
+        self.selection_label = label("已选 0 台", "muted")
+        actions.addWidget(self.selection_label)
         layout.addLayout(actions)
         filters = QHBoxLayout()
         self.search = QLineEdit()
@@ -280,18 +295,16 @@ class MainWindow(QMainWindow):
         filters.addWidget(self.search, 2)
         self.filters = {}
         for key, title in (
-            ("project", "全部项目"),
-            ("workshop", "全部车间"),
-            ("model", "全部型号"),
+            ("current_version", "全部版本"),
             ("status", "全部状态"),
         ):
             combo = QComboBox()
             combo.addItem(title, "")
-            if key == "model":
-                combo.addItems(["AM521"])
-            elif key == "status":
+            if key == "status":
                 combo.addItems(
                     [
+                        "实机在线",
+                        "实机离线",
                         "模拟在线",
                         "模拟离线",
                         "现场已备份",
@@ -329,24 +342,118 @@ class MainWindow(QMainWindow):
         )
         for column, width in enumerate([105, 125, 90, 150, 190, 130, 110, 95, 180]):
             self.devices.setColumnWidth(column, width)
+        for col in (2, 3, 5, 10, 11, 12):
+            self.devices.hideColumn(col)
+        self.devices.setColumnWidth(4, 250)
+        self.devices.setColumnWidth(9, 155)
         self.devices.itemDoubleClicked.connect(self.edit_device)
+        self.devices.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.devices.customContextMenuRequested.connect(self.device_menu)
+        self.devices.itemSelectionChanged.connect(self.selection_changed)
         layout.addWidget(self.devices, 1)
         footer = QHBoxLayout()
-        self.selection_label = label("已选 0 台", "muted")
-        footer.addWidget(self.selection_label)
-        self.devices.itemSelectionChanged.connect(
-            lambda: self.selection_label.setText(f"已选 {len(selected_ids(self.devices))} 台")
-        )
-        footer.addWidget(button("选择待更新", self.select_outdated))
-        footer.addWidget(button("上载镜像", self.upload_program))
+        footer.addWidget(label("Ctrl / Shift 多选，双击编辑，右键查看历史、备份或删除。", "muted"))
+        footer.addStretch()
+        footer.addWidget(label("对比版本"))
         self.target = QComboBox()
         self.target.currentIndexChanged.connect(self.refresh_devices)
-        self.target.setMinimumWidth(145)
+        self.target.setMinimumWidth(210)
         footer.addWidget(self.target)
-        footer.addWidget(button("预览发布计划", lambda: self.plan("deploy"), True))
-        footer.addWidget(button("历史回滚", lambda: self.plan("rollback")))
-        footer.addWidget(button("核实隔离", self.reconcile))
         layout.addLayout(footer)
+        self.selection_changed()
+
+    def selection_changed(self):
+        count = len(self.devices.selectionModel().selectedRows())
+        self.selection_label.setText(f"已选 {count} 台")
+        self.upload_button.setEnabled(count == 1)
+        self.upload_button.setToolTip("选择一台设备后上载程序")
+        self.download_button.setEnabled(count > 0)
+        self.refresh_button.setToolTip(
+            f"只读连接选中的 {count} 台设备" if count else "只读连接全部设备，含筛选范围外的车辆"
+        )
+
+    def device_menu(self, point):
+        item = self.devices.itemAt(point)
+        if not item:
+            return
+        if not item.isSelected():
+            self.devices.clearSelection()
+            self.devices.selectRow(item.row())
+        single = len(selected_ids(self.devices)) == 1
+        menu = QMenu(self)
+        if single:
+            menu.addAction("编辑设备", self.edit_device)
+            menu.addAction("查看发布历史", self.device_history)
+            menu.addAction("查看程序备份", self.device_backups)
+            menu.addSeparator()
+        menu.addAction("选择待更新车辆", self.select_outdated)
+        menu.addAction("历史回滚（模拟）", lambda: self.choose_release("rollback"))
+        if single:
+            menu.addAction("核实隔离（模拟）", self.reconcile)
+        menu.addSeparator()
+        menu.addAction("删除所选设备", self.delete_devices)
+        menu.exec(self.devices.viewport().mapToGlobal(point))
+        menu.deleteLater()
+
+    def device_backups(self):
+        device = self.guarded(self.one_device)
+        if device:
+            BackupHistoryDialog(self.store, self, device=device).exec()
+
+    def device_history(self):
+        device = self.one_device()
+        rows = self.store.rows(
+            "SELECT t.*,v.name FROM tasks t JOIN batches b ON b.id=t.batch_id JOIN versions v ON v.id=b.version_id WHERE t.device_id=? ORDER BY t.id DESC",
+            (device["id"],),
+        )
+        dialog = QDialog(self)
+        dialog.setWindowTitle(device["code"] + " · 发布历史")
+        dialog.resize(960, 430)
+        layout = QVBoxLayout(dialog)
+        view = table(["执行时间", "原版本", "目标版本", "回读版本", "结果", "说明"])
+        view.setColumnWidth(0, 180)
+        fill(
+            view,
+            [
+                (
+                    r["batch_id"],
+                    (
+                        local_time(r["started_at"]),
+                        r["previous_version"] or "未知",
+                        r["name"],
+                        r["actual_version"] or "—",
+                        STATES[r["status"]],
+                        r["error"],
+                    ),
+                )
+                for r in rows
+            ],
+        )
+        layout.addWidget(label("双击记录查看完整批次" if rows else "该设备暂无发布记录", "muted"))
+        layout.addWidget(view)
+        view.itemDoubleClicked.connect(dialog.accept)
+        if dialog.exec() == QDialog.DialogCode.Accepted and selected_ids(view):
+            self.active_batch = selected_ids(view)[0]
+            self.refresh_batch()
+            self.nav.setCurrentRow(3)
+
+    def choose_release(self, kind):
+        ids = selected_ids(self.devices)
+        if not ids or not self.target.count():
+            return self.error("请先归档工程并选择车辆")
+        dialog = QDialog(self)
+        dialog.setWindowTitle("历史回滚（模拟）" if kind == "rollback" else "批量下载（模拟）")
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(label(f"已选择 {len(ids)} 台设备，请选择目标工程版本。"))
+        target = QComboBox()
+        for i in range(self.target.count()):
+            target.addItem(self.target.itemText(i), self.target.itemData(i))
+        target.setCurrentIndex(self.target.currentIndex())
+        layout.addWidget(target)
+        layout.addWidget(button("预览发布计划", dialog.accept, True))
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.target.setCurrentIndex(target.currentIndex())
+            self.plan(kind, ids, target.currentData())
 
     def build_versions(self):
         layout = self.page("版本仓库", "工程构建版本与程序镜像均可追溯；现场程序镜像不能直接作为发布包。")
@@ -442,39 +549,56 @@ class MainWindow(QMainWindow):
         panel.setObjectName("card")
         form = QFormLayout(panel)
         form.setContentsMargins(24, 24, 24, 24)
-        form.setSpacing(18)
-        form.addRow("当前环境", label("发布：模拟 / 程序采集：模拟或实机只读", "badge"))
-        form.addRow("生产接口", label("程序镜像：网关只读 / 下载及恢复：禁止"))
+        form.setSpacing(12)
         self.operator = QLineEdit(self.store.setting("operator", ""))
         form.addRow("默认操作人", self.operator)
-        self.ide = QLineEdit(self.store.setting("inopro_ide_path", DEFAULT_IDE))
-        form.addRow("InoProShop 路径", self.ide)
-        form.addRow("只读上载网关", label("设备 CPE IP · 端口 1217 · 节点 0000"))
+        self.upload_mode = QComboBox()
+        self.upload_mode.addItem("模拟上载（不连接 PLC）", "mock")
+        self.upload_mode.addItem("实机只读上载（每次核对目标）", "production_readonly")
+        self.upload_mode.setCurrentIndex(
+            int(self.store.setting("upload_environment") == "production_readonly")
+        )
+        form.addRow("程序上载", self.upload_mode)
+        ide = FileField("选择 InoProShop.exe", "InoProShop (InoProShop.exe)")
+        self.ide = ide.path
+        self.ide.setText(self.store.setting("inopro_ide_path", DEFAULT_IDE))
+        form.addRow("InoProShop 路径", ide)
+        template = FileField("选择 AM521 连接模板", "工程 (*.project)")
+        self.template = template.path
+        self.template.setText(self.store.setting("inopro_gateway_template"))
+        self.template.setPlaceholderText("版本查询和只读上载共用一个 .project 工程，原件不会被修改")
+        form.addRow("AM521 连接模板", template)
+        form.addRow("只读网关", label("使用设备 CPE IP，固定端口 1217、节点 0000"))
+        self.update_upload_mode()
         path = QLineEdit(str(self.store.root))
         path.setReadOnly(True)
         form.addRow("数据目录", path)
-        form.addRow("发布策略", label("逐台执行；参数先备份后校验；失败暂停后续任务"))
+        self.debug = QCheckBox("显示模拟故障注入及演示工具")
+        self.debug.setChecked(self.store.setting("debug") == "1")
+        form.addRow("开发调试", self.debug)
         self.timeout = QSpinBox()
-        self.timeout.setRange(1, 120)
-        self.timeout.setValue(int(self.store.setting("query_timeout", "5")))
-        form.addRow("模拟查询超时（秒）", self.timeout)
-        form.addRow("查询与发布并发", label("串行（1） · 实机变量读取和下载尚未验证"))
+        self.timeout.setRange(15, 900)
+        self.timeout.setValue(int(self.store.setting("plc_query_timeout", "240")))
+        form.addRow("单台实机查询超时（秒）", self.timeout)
+        tools = QHBoxLayout()
+        tools.addWidget(button("装载 120 台演示设备", self.load_demo))
+        tools.addWidget(button("模拟参数恢复", self.restore_parameters))
+        tools.addStretch()
+        form.addRow("模拟工具", tools)
+
+        def toggle_debug(enabled):
+            form.setRowVisible(tools, enabled)
+
+        self.debug.toggled.connect(toggle_debug)
+        toggle_debug(self.debug.isChecked())
         form.addRow(button("保存设置", self.save_settings, True))
         layout.addWidget(panel)
-        layout.addWidget(label("本地验证工具", "sectionTitle"))
-        row = QHBoxLayout()
-        row.addWidget(button("装载 120 台演示设备", self.load_demo))
-        row.addWidget(button("模拟参数恢复", self.restore_parameters))
-        row.addStretch()
-        layout.addLayout(row)
-        note = label(
-            "演示数据只允许装载到空数据库。模拟参数恢复用于故障演练，需在设备管理中选择一台设备。\n"
-            "离线探测脚本位于 scripts/，只收集安装文件与 API 名称，不扫描 PLC 网络。",
-            "muted",
-        )
-        note.setWordWrap(True)
-        layout.addWidget(note)
         layout.addStretch()
+
+    def update_upload_mode(self):
+        real = self.store.setting("upload_environment") == "production_readonly"
+        self.upload_badge.setText("上载：实机只读" if real else "上载：模拟")
+        self.upload_button.setText("上载程序（实机只读）" if real else "上载程序（模拟）")
 
     def error(self, message):
         QMessageBox.warning(self, "操作未完成", str(message))
@@ -623,34 +747,47 @@ class MainWindow(QMainWindow):
         }
         target = self.target.currentText() if hasattr(self, "target") else ""
         distribution = Counter(
-            d["current_version"] or "未知" for d in devices if d["online"] and d["last_query_at"]
+            d["current_version"] or "未知"
+            for d in devices
+            if d["current_source"] == "plc" and d["online"] and d["last_query_at"]
         )
         covered = distribution.get(target, 0)
         self.distribution.setText(
-            f"模拟目标覆盖 {covered}/{len(devices)}   ·   "
+            f"实机目标覆盖 {covered}/{len(devices)}   ·   "
             + "   /   ".join(f"{v} × {n}" for v, n in distribution.most_common(8))
         )
         numbers = (
             len(devices),
-            sum(d["online"] == 1 and d["current_source"] != "plc" for d in devices),
-            sum(bool(target) and target != d["current_version"] for d in devices),
+            sum(d["online"] == 1 and d["current_source"] == "plc" for d in devices),
+            sum(
+                bool(
+                    target
+                    and d["current_source"] == "plc"
+                    and d["online"]
+                    and d["current_version"]
+                    and target != d["current_version"]
+                )
+                for d in devices
+            ),
             sum(d["maintenance"] for d in devices),
-            sum(d["current_source"] == "plc" for d in devices),
+            sum(bool(d["current_source"] == "plc" and d["last_query_at"]) for d in devices),
         )
-        for group in (self.device_cards, self.overview_cards):
-            for field, value in zip(group, numbers):
-                field.setText(str(value))
-        for key in ("project", "workshop"):
-            combo = self.filters[key]
-            values = sorted({d[key] for d in devices})
-            if [combo.itemText(i) for i in range(1, combo.count())] != values:
-                chosen = combo.currentText()
-                combo.blockSignals(True)
-                while combo.count() > 1:
-                    combo.removeItem(1)
-                combo.addItems(values)
-                combo.setCurrentIndex(max(0, combo.findText(chosen)))
-                combo.blockSignals(False)
+        for field, value in zip(self.overview_cards, numbers):
+            field.setText(str(value))
+        offline = sum(d["current_source"] == "plc" and d["online"] == 0 for d in devices)
+        different = numbers[2]
+        for field, value in zip(self.device_cards, (len(devices), numbers[1], offline, different)):
+            field.setText(str(value))
+        combo = self.filters["current_version"]
+        values = sorted({d["current_version"] for d in devices if d["current_version"]})
+        if [combo.itemText(i) for i in range(1, combo.count())] != values:
+            chosen = combo.currentText()
+            combo.blockSignals(True)
+            combo.clear()
+            combo.addItem("全部版本")
+            combo.addItems(values)
+            combo.setCurrentIndex(max(0, combo.findText(chosen)))
+            combo.blockSignals(False)
         rows = []
         query = self.search.text().lower()
         for d in devices:
@@ -664,7 +801,7 @@ class MainWindow(QMainWindow):
                 continue
             status = "未查询" if d["online"] is None else ("模拟在线" if d["online"] else "模拟离线")
             if d["current_source"] == "plc":
-                status = "现场已备份"
+                status = "现场已备份" if d["online"] is None else ("实机在线" if d["online"] else "实机离线")
             if d["query_error"] and d["online"] is None:
                 status = "查询失败"
             state = self.filters["status"].currentText()
@@ -677,7 +814,10 @@ class MainWindow(QMainWindow):
                 "未归档版本",
             ) and state != version_status(d, archived, target):
                 continue
-            if state in ("模拟在线", "模拟离线", "未查询", "现场已备份") and status != state:
+            if (
+                state in ("实机在线", "实机离线", "模拟在线", "模拟离线", "未查询", "现场已备份")
+                and status != state
+            ):
                 continue
             if state == "维护隔离" and not d["maintenance"]:
                 continue
@@ -705,7 +845,18 @@ class MainWindow(QMainWindow):
                     ),
                 )
             )
-        fill(self.devices, rows)
+        errors = {d["id"]: d["query_error"] for d in devices if d["query_error"]}
+        self.devices.blockSignals(True)
+        try:
+            fill(self.devices, rows)
+            for row in range(self.devices.rowCount()):
+                key = self.devices.item(row, 0).data(Qt.ItemDataRole.UserRole)
+                if key in errors:
+                    for column in (4, 6, 9):
+                        self.devices.item(row, column).setToolTip(errors[key])
+        finally:
+            self.devices.blockSignals(False)
+        self.selection_changed()
 
     def refresh_batch(self):
         if not self.active_batch:
@@ -765,13 +916,27 @@ class MainWindow(QMainWindow):
             scrollbar.setValue(scrollbar.maximum() if bottom else old)
 
     def tick(self):
+        if getattr(self, "query_token", None):
+            progress = self.store.setting("query_progress")
+            if progress.startswith(self.query_token + "|") and progress != getattr(self, "last_progress", ""):
+                self.last_progress = progress
+                self.refresh_devices()
+                self.statusBar().showMessage("已处理 " + progress.split("|", 1)[1] + "，正在逐台查询")
         completed = [process for process in self.processes if process.poll() is not None]
         for process in completed:
+            was_query = process is getattr(self, "query_process", None)
+            if was_query:
+                self.query_process = self.query_token = None
+                self.cancel_button.hide()
+                self.refresh_button.setEnabled(True)
+                self.statusBar().showMessage("实机查询已结束，失败详情可悬停查看")
             self.processes.remove(process)
             if process.returncode:
                 recover(self.store)
                 self.statusBar().showMessage(
-                    "工作进程异常结束，已保留隔离；请检查批次日志与 worker-output.log"
+                    "版本查询未完成，请检查设备清单及 worker-output.log"
+                    if was_query
+                    else "工作进程异常结束，已保留隔离；请检查批次日志与 worker-output.log"
                 )
         if (
             not self.jobs
@@ -854,7 +1019,9 @@ class MainWindow(QMainWindow):
         return self.store.one("SELECT * FROM devices WHERE id=?", (ids[0],))
 
     def add_device(self):
-        dialog = DeviceDialog(parent=self, on_save=self.service.save_device)
+        dialog = DeviceDialog(
+            parent=self, debug=self.store.setting("debug") == "1", on_save=self.service.save_device
+        )
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self.refresh_devices()
 
@@ -871,7 +1038,10 @@ class MainWindow(QMainWindow):
                 self.error("旧型号记录仅供历史追溯，不能转换为 AM521")
                 return
             dialog = DeviceDialog(
-                device, self, on_save=lambda values: self.service.save_device(values, device["id"])
+                device,
+                self,
+                debug=self.store.setting("debug") == "1",
+                on_save=lambda values: self.service.save_device(values, device["id"]),
             )
             if dialog.exec() == QDialog.DialogCode.Accepted:
                 self.refresh_devices()
@@ -889,6 +1059,14 @@ class MainWindow(QMainWindow):
             self.refresh_devices()
 
     def import_devices(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("从 Excel 导入设备")
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(label("使用 .xlsx 文件导入设备，编号和 CPE IP 不能重复。"))
+        layout.addWidget(button("下载导入模板", self.export_template))
+        layout.addWidget(button("选择 Excel 文件", dialog.accept, True))
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
         path, _ = QFileDialog.getOpenFileName(self, "批量导入设备", "", "Excel 工作簿 (*.xlsx)")
         if path:
             self.background(
@@ -925,20 +1103,32 @@ class MainWindow(QMainWindow):
             self.store.set_setting("cancel_query", self.query_token)
             self.statusBar().showMessage("已请求取消尚未开始的查询")
 
-    def query_devices(self, all_devices=False):
-        ids = (
-            [d["id"] for d in self.store.rows("SELECT id FROM devices")]
-            if all_devices
-            else selected_ids(self.devices)
-        )
+    def query_devices(self):
+        selected = selected_ids(self.devices)
+        ids = selected or [d["id"] for d in self.store.rows("SELECT id FROM devices")]
         if not ids:
-            self.error("请先选择要查询的设备")
+            self.error("请先添加设备")
+            return
+
+        if not self.store.setting("inopro_gateway_template").strip():
+            self.nav.setCurrentRow(5)
+            self.template.setFocus()
+            return self.error("首次刷新请在系统设置选择 AM521 连接模板并保存")
+        targets, digest = query_targets(self.store, ids)
+        dialog = QueryDialog(targets, not selected, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
             return
 
         def launch():
             token = uuid.uuid4().hex
-            self.start_worker(["--token", token, "--query", *map(str, ids)])
+            self.start_worker(
+                ["--token", token, "--query", *map(str, ids)], {"targets": digest, **dialog.credentials()}
+            )
             self.query_token = token
+            self.query_process = self.processes[-1]
+            self.refresh_button.setEnabled(False)
+            self.cancel_button.show()
+            self.statusBar().showMessage(f"正在只读查询 {len(ids)} 台设备")
 
         self.guarded(launch)
 
@@ -1025,7 +1215,7 @@ class MainWindow(QMainWindow):
             if (
                 self.devices.item(row, 4).text() != target
                 and self.devices.item(row, 7).text() == "正常"
-                and self.devices.item(row, 6).text() != "现场已备份"
+                and self.devices.item(row, 6).text() in ("模拟在线", "模拟离线", "未查询")
             ):
                 for col in range(self.devices.columnCount()):
                     self.devices.item(row, col).setSelected(True)
@@ -1163,8 +1353,16 @@ class MainWindow(QMainWindow):
             self.guarded(save)
 
     def save_settings(self):
-        self.store.set_setting("inopro_ide_path", self.ide.text().strip())
-        self.store.set_setting("query_timeout", str(self.timeout.value()))
+        if self.upload_mode.currentIndex() and (
+            not self.ide.text().strip() or not self.template.text().strip()
+        ):
+            return self.error("实机只读上载需要配置 InoProShop 路径和 AM521 连接模板")
+        self.store.set_setting("inopro_ide_path", self.ide.text().strip() or DEFAULT_IDE)
+        self.store.set_setting("inopro_gateway_template", self.template.text().strip())
+        self.store.set_setting("upload_environment", self.upload_mode.currentData())
+        self.store.set_setting("debug", str(int(self.debug.isChecked())))
+        self.update_upload_mode()
+        self.store.set_setting("plc_query_timeout", str(self.timeout.value()))
         self.store.set_setting("operator", self.operator.text().strip())
         self.statusBar().showMessage("设置已保存")
 

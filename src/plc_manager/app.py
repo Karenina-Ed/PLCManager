@@ -109,7 +109,7 @@ def main():
             upload_dialog = UploadDialog(store, store.one("SELECT * FROM devices LIMIT 1"), lambda *args: None, window)
             upload_dialog.show()
             app.processEvents()
-            report["upload_defaults_mock"] = upload_dialog.environment.currentData() == "mock"
+            report["upload_defaults_mock"] = upload_dialog.environment == "mock"
             report["supported_models"] = [device_dialog.model.itemText(i) for i in range(device_dialog.model.count())]
             upload_dialog.grab().save(str(root / "smoke-upload-dialog.png"))
             upload_dialog.reject()

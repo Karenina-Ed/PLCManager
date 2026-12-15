@@ -1,12 +1,14 @@
 """独立 PLC 工作进程：串行发布，不提供强制中断下载入口。"""
 
 import argparse
+import hashlib
 import json
 import os
 import time
 from contextlib import contextmanager
 
 from .adapters import make_adapter
+from .gateway import query_plc_version
 from .service import ACTIVE, Service, payload_sha
 from .storage import Store, canonical, event, now
 
@@ -251,6 +253,7 @@ def run_batch(store, batch_id, delay=0.12):
 
 
 def query_devices(store, ids, delay=0.12, token=""):
+    """仅用于离线演示和测试。桌面刷新和 --query 只走 refresh_versions。"""
     with worker_lock(store.root):
         timeout = float(store.setting("query_timeout", "5"))
         for device_id in dict.fromkeys(ids):
@@ -301,6 +304,62 @@ def query_devices(store, ids, delay=0.12, token=""):
                     event(db, None, None, f"模拟回读 {device['code']} 失败：{exc}", "WARN")
 
 
+def query_targets(store, ids):
+    devices = {row["id"]: row for row in store.rows("SELECT id,code,ip,model FROM devices")}
+    targets = [devices[i] for i in dict.fromkeys(ids) if i in devices]
+    return targets, hashlib.sha256(canonical(targets).encode("utf-8")).hexdigest()
+
+
+def refresh_versions(store, ids, token, credentials):
+    """按界面确认的台账快照串行读取。失败时不能沿用模拟数据。"""
+    with worker_lock(store.root):
+        targets, digest = query_targets(store, ids)
+        if not token or not targets or credentials.get("targets") != digest:
+            raise ValueError("设备列表已变化，请重新核对后刷新")
+        timeout = int(store.setting("plc_query_timeout", "240"))
+        for device in targets:
+            if store.setting("cancel_query") == token:
+                with store.connect() as db:
+                    event(db, None, None, "已取消剩余实机版本查询")
+                break
+            identity = tuple(device[k] for k in ("id", "code", "ip", "model"))
+            where = " WHERE id=? AND code=? AND ip=? AND model=?"
+            if device["model"] != "AM521" or not store.rows("SELECT id FROM devices" + where, identity):
+                continue
+            with store.connect() as db:
+                if db.execute(
+                    "SELECT 1 FROM tasks WHERE device_id=? AND status IN ('waiting','preflight','backing_up','downloading','verifying')",
+                    (device["id"],),
+                ).fetchone():
+                    event(db, None, None, device["code"] + " 有未完成发布任务，跳过查询", "WARN")
+                    continue
+            try:
+                value = query_plc_version(store, device, credentials, timeout)
+            except Exception as exc:
+                error = str(exc) or "读取 PLC版本 失败"
+                for key in ("username", "password"):
+                    if credentials.get(key):
+                        error = error.replace(credentials[key], "***")
+                with store.connect() as db:
+                    db.execute(
+                        "UPDATE devices SET current_version=CASE WHEN current_source='plc' THEN current_version ELSE '' END,"
+                        "last_query_at=CASE WHEN current_source='plc' THEN last_query_at ELSE '' END,"
+                        "current_source='plc',online=?,query_error=?,updated_at=?" + where,
+                        (0 if isinstance(exc, ConnectionError) else None, error, now(), *identity),
+                    )
+                    event(db, None, None, f"{device['code']} 在线版本查询失败：{error}", "WARN")
+            else:
+                with store.connect() as db:
+                    changed = db.execute(
+                        "UPDATE devices SET current_source='plc',current_version=?,online=1,query_error='',last_query_at=?,updated_at=?"
+                        + where,
+                        (value, now(), now(), *identity),
+                    ).rowcount
+                    if changed:
+                        event(db, None, None, f"{device['code']} 在线版本：{value or '未知'}")
+            store.set_setting("query_progress", token + "|" + device["code"])
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-dir", required=True)
@@ -310,7 +369,7 @@ def main(argv=None):
     parser.add_argument("--upload")
     args = parser.parse_args(argv)
     store = Store(args.data_dir)
-    if args.upload:
+    if args.upload or args.query:
         import sys
 
         from .backups import run_upload
@@ -327,18 +386,19 @@ def main(argv=None):
             kernel.GetStdHandle.restype = ctypes.c_void_p
             handle = kernel.GetStdHandle(ctypes.c_ulong(-10).value)
             if not handle or handle == ctypes.c_void_p(-1).value:
-                raise RuntimeError("上载工作进程缺少凭据输入管道")
+                raise RuntimeError("只读工作进程缺少凭据输入管道")
             descriptor = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
             with os.fdopen(descriptor, "rb") as stream:
                 raw = stream.readline(16384)
         else:
-            raise RuntimeError("上载工作进程缺少标准输入")
+            raise RuntimeError("只读工作进程缺少标准输入")
         credentials = json.loads(raw.decode("utf-8") or "{}")
-        run_upload(store, args.upload, credentials)
+        if args.query:
+            refresh_versions(store, args.query, args.token, credentials)
+        else:
+            run_upload(store, args.upload, credentials)
     elif args.batch:
         run_batch(store, args.batch)
-    elif args.query:
-        query_devices(store, args.query, token=args.token)
 
 
 if __name__ == "__main__":

@@ -22,6 +22,14 @@ QPushButton:hover { background: #edf3ff; border-color: #91b7fc; }
 QPushButton:disabled { background: #edf0f5; color: #a3adbc; }
 QPushButton#primary { background: #2563eb; color: white; border: 1px solid #2563eb; font-weight: 600; }
 QPushButton#primary:hover { background: #174fd0; }
+QPushButton#addDevice { min-height: 20px; padding: 8px 36px 8px 12px; border-radius: 8px; }
+QPushButton#addDevice::menu-indicator { image: url("__ASSETS__/chevron-down.svg"); subcontrol-origin: padding; subcontrol-position: center right; right: 8px; width: 16px; height: 16px; }
+QPushButton#addDevice:pressed { border-color: #4f87ee; background: white; }
+QPushButton#addDevice::menu-indicator:pressed { image: url("__ASSETS__/chevron-up.svg"); }
+QMenu { background: #ffffff; color: #344967; border: 1px solid #dce4ef; border-radius: 8px; padding: 5px; }
+QMenu::item { padding: 9px 12px; border-radius: 5px; }
+QMenu::item:selected { background: #eaf1ff; color: #175bd3; }
+QMenu::separator { height: 1px; background: #e3e9f1; margin: 5px 8px; }
 QPushButton#danger { color: #b84242; }
 QLineEdit, QComboBox, QTextEdit, QPlainTextEdit { padding: 8px; background: white; border: 1px solid #dce4ef; border-radius: 6px; color: #243654; selection-background-color: #dbe9ff; }
 QComboBox { min-width: 90px; min-height: 20px; padding: 8px 36px 8px 12px; background: #ffffff; border: 1px solid #dce4ef; border-radius: 8px; }

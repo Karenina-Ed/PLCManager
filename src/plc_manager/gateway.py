@@ -9,6 +9,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from .current_program import VERSION_SYMBOL
 from .service import sha256
 
 DEFAULT_IDE = r"C:\Inovance Control\InoProShop\CODESYS\Common\InoProShop.exe"
@@ -35,7 +36,8 @@ def validate_install(executable):
 
 
 def run_gateway(root, executable, request, on_event, timeout=900):
-    if request.get("mode") != "upload" or request.get("route") != ROUTE:
+    version_read = request.get("mode") == "read_version"
+    if request.get("mode") not in ("upload", "read_version") or request.get("route") != ROUTE:
         raise ValueError("仅允许已验证网关通道的只读上载")
     address = ipaddress.IPv4Address(request["ip"])
     if (
@@ -45,14 +47,17 @@ def run_gateway(root, executable, request, on_event, timeout=900):
         or str(address) == "255.255.255.255"
     ):
         raise ValueError("CPE 地址无效")
-    if request["kind"] not in ("current", "download", "online"):
+    if version_read and request.get("kind") != "version":
+        raise ValueError("仅允许读取 PLC版本")
+    if not version_read and request["kind"] not in ("current", "download", "online"):
         raise ValueError("网关通道不支持此读取类型")
     executable = validate_install(executable)
     template = Path(request.get("template", ""))
     if not template.is_file() or template.suffix.lower() != ".project":
         raise ValueError("请选择本机已验证的 AM521 .project 工程作为连接模板")
     folder = Path(request["output"]).resolve()
-    if not folder.is_relative_to(Path(root).resolve() / "program-backups"):
+    base = Path(root).resolve() / ("version-queries" if version_read else "program-backups")
+    if not folder.is_relative_to(base):
         raise ValueError("上载目录越界")
     work = folder / "gateway"
     work.mkdir()
@@ -100,7 +105,9 @@ def run_gateway(root, executable, request, on_event, timeout=900):
                     if event_file.is_file():
                         data = json.loads(event_file.read_text(encoding="utf-8"))
                         sequence += 1
-                        if data["type"] == "complete":
+                        if data["type"] == "offline":
+                            error = "设备未连接"
+                        elif data["type"] == "complete":
                             complete = True
                         elif data["type"] == "error":
                             error = data["message"]
@@ -114,10 +121,10 @@ def run_gateway(root, executable, request, on_event, timeout=900):
                             continue
                         break
                     if time.monotonic() - start > timeout:
-                        raise TimeoutError("网关只读上载超时；请检查 CPE 连通性及本机 IDE 提示")
+                        raise TimeoutError("网关只读操作超时；请检查 CPE 连通性及本机 IDE 提示")
                     time.sleep(0.1)
                 if process.returncode or error or not complete:
-                    raise RuntimeError(error or "网关进程未完成上载")
+                    raise RuntimeError(error or "网关进程未完成读取")
             finally:
                 # 仅终止本次创建的只读进程，不接触用户 IDE 或发布进程。
                 if process.poll() is None:
@@ -126,7 +133,7 @@ def run_gateway(root, executable, request, on_event, timeout=900):
     finally:
         for generated in work.glob("connection.project*"):
             generated.unlink(missing_ok=True)
-    on_event({"type": "message", "message": "网关上载结束；连接模板原文件未修改"})
+    on_event({"type": "message", "message": "网关只读操作结束；连接模板原文件未修改"})
 
 
 def build_project(root, executable, source, expected_sha, timeout=300):
@@ -177,3 +184,65 @@ def check_build(report, code):
         or sum(counts.values()) != sum(report.get("message_counts", []))
     ):
         raise RuntimeError(f"编译存在错误或结果无法确认：{counts}")
+
+
+def query_plc_version(store, device, credentials, timeout):
+    """仅接受本次已核对 AM521 身份、完整结束的网关变量回读。"""
+    if device["model"] != "AM521":
+        raise ValueError("只支持 AM521")
+    parent = store.root / "version-queries"
+    parent.mkdir(exist_ok=True)
+    responses = []
+    identified = False
+    offline = False
+
+    def receive(data):
+        nonlocal identified, offline
+        if data["type"] == "offline":
+            offline = True
+        if data["type"] == "identity":
+            if (
+                data.get("model") != "AM521-0808TP/TN"
+                or data.get("cpe_ip") != device["ip"]
+                or data.get("node") != "0000"
+                or data.get("source") != "plc_GetTargetIdent"
+            ):
+                raise ValueError("PLC 身份或网关目标不匹配")
+            identified = True
+        elif data["type"] == "version":
+            if not identified or data.get("symbol") != VERSION_SYMBOL:
+                raise ValueError("响应缺少设备身份或版本符号不一致")
+            responses.append(data.get("value"))
+
+    with tempfile.TemporaryDirectory(dir=parent) as work:
+        request = {
+            "mode": "read_version",
+            "kind": "version",
+            "route": ROUTE,
+            "ip": device["ip"],
+            "template": store.setting("inopro_gateway_template"),
+            "output": work,
+            "username": credentials.get("username", ""),
+            "password": credentials.get("password", ""),
+        }
+        try:
+            run_gateway(
+                store.root, store.setting("inopro_ide_path", DEFAULT_IDE), request, receive, timeout=timeout
+            )
+        except RuntimeError as exc:
+            if offline:
+                raise ConnectionError("设备未连接") from exc
+            raise
+    if len(responses) != 1 or not isinstance(responses[0], str):
+        raise ValueError("未收到唯一的 PLC 版本字符串")
+    return parse_version_literal(responses[0])
+
+
+def parse_version_literal(raw):
+    # read_value 通过厂商 IEC 转换器返回 STRING 字面量，拒绝未识别的转义或诊断文本。
+    if len(raw) < 2 or raw[0] != "'" or raw[-1] != "'":
+        raise ValueError("PLC版本未返回 IEC STRING 字面量")
+    value = raw[1:-1]
+    if len(value) > 255 or not value.isprintable() or any(c in value for c in ("'", "$", "�")):
+        raise ValueError("PLC版本格式或编码异常")
+    return value.strip()

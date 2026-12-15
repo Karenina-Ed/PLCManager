@@ -372,10 +372,10 @@ def run_upload(store, identity, credentials=None, *, vendor_runner=None):
                 )
                 if current:
                     changed = db.execute(
-                        "UPDATE devices SET current_version=CASE WHEN ?1='plc' THEN '' ELSE current_version END,"
-                        "last_query_at=CASE WHEN ?1='plc' THEN '' ELSE last_query_at END,"
-                        "online=CASE WHEN ?1='plc' THEN NULL ELSE online END,"
-                        "query_error=CASE WHEN ?1='plc' THEN '' ELSE query_error END,"
+                        "UPDATE devices SET current_version=CASE WHEN ?1='plc' AND current_source!='plc' THEN '' ELSE current_version END,"
+                        "last_query_at=CASE WHEN ?1='plc' AND current_source!='plc' THEN '' ELSE last_query_at END,"
+                        "online=CASE WHEN ?1='plc' AND current_source!='plc' THEN NULL ELSE online END,"
+                        "query_error=CASE WHEN ?1='plc' AND current_source!='plc' THEN '' ELSE query_error END,"
                         "current_source=?1,current_observation=?,current_fingerprint=?,updated_at=? "
                         "WHERE id=? AND ip=? AND model=? AND code=?",
                         (

@@ -2,7 +2,7 @@ import sqlite3
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QDialog, QPushButton
+from PySide6.QtWidgets import QDialog
 
 from plc_manager.service import generate_ip_devices
 from plc_manager.ui.batch_devices import BatchDeviceDialog
@@ -170,7 +170,7 @@ def test_dialog_stays_open_if_preview_becomes_stale(qtbot, service, store):
     assert len(store.rows("SELECT * FROM devices")) == 1
 
 
-def test_device_page_batch_button_refreshes_table(qtbot, store, monkeypatch):
+def test_device_page_batch_menu_refreshes_table(qtbot, store, monkeypatch):
     window = MainWindow(store)
     qtbot.addWidget(window)
 
@@ -181,7 +181,9 @@ def test_device_page_batch_button_refreshes_table(qtbot, store, monkeypatch):
         return dialog.result()
 
     monkeypatch.setattr(BatchDeviceDialog, "exec", submit)
-    entry = next(button for button in window.findChildren(QPushButton) if button.text() == "按 CPE IP 批量添加")
-    qtbot.mouseClick(entry, Qt.MouseButton.LeftButton)
+    entry = next(
+        action for action in window.add_button.menu().actions() if action.text() == "按 CPE IP 批量添加"
+    )
+    entry.trigger()
     assert window.devices.rowCount() == 3
     assert "3 台" in window.statusBar().currentMessage()

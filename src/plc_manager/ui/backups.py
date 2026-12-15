@@ -30,26 +30,20 @@ class UploadDialog(QDialog):
         super().__init__(parent)
         self.store, self.device, self.on_start = store, device, on_start
         self.started = False
-        self.setWindowTitle("读取 PLC 当前程序 / 历史备份")
-        self.resize(650, 550)
+        self.environment = store.setting("upload_environment", "mock")
+        self.real = self.environment == "production_readonly"
+        self.setWindowTitle("上载 PLC 程序" if self.real else "模拟上载程序")
+        self.setMinimumWidth(500)
         layout = QVBoxLayout(self)
-        target = QLabel(f"目标设备：{device['code']}  ·  CPE {device['ip']}  ·  {device['model']}")
+        layout.setContentsMargins(22, 20, 22, 20)
+        layout.setSpacing(14)
+        target = QLabel(f"{device['code']}   ·   {device['ip']}   ·   {device['model']}")
         target.setObjectName("sectionTitle")
         layout.addWidget(target)
+        layout.addWidget(QLabel("实机只读上载  ·  PLC → 本机" if self.real else "模拟上载  ·  不连接 PLC"))
+        form = QFormLayout()
         self.note = QLabel()
         self.note.setWordWrap(True)
-        layout.addWidget(self.note)
-        connection_note = QLabel(
-            "连接通道：CPE IP → TCP 1217 网关 → PLC 节点 0000。"
-            "请确认设备台账填写的是 CPE IP，旧记录需要自行核对；无需填写 PLC 内部 IP。"
-        )
-        connection_note.setWordWrap(True)
-        layout.addWidget(connection_note)
-        form = QFormLayout()
-        self.environment = QComboBox()
-        self.environment.addItem("模拟上载（不连接网络）", "mock")
-        self.environment.addItem("真实 PLC 只读上载（CPE 网关）", "production_readonly")
-        form.addRow("上载环境", self.environment)
         self.kind = QComboBox()
         for value, text in KINDS.items():
             if value != "manual":
@@ -58,31 +52,36 @@ class UploadDialog(QDialog):
         self.kind.currentIndexChanged.connect(self.update_note)
         self.update_note()
         self.operator = QLineEdit(store.setting("operator"))
-        form.addRow("操作人", self.operator)
-        self.tool = QLineEdit(store.setting("inopro_ide_path", DEFAULT_IDE))
-        tool_row = QHBoxLayout()
-        tool_row.addWidget(self.tool)
-        browse = QPushButton("选择程序")
-        browse.clicked.connect(self.choose_tool)
-        tool_row.addWidget(browse)
-        form.addRow("本机 InoProShop", tool_row)
-        self.template = QLineEdit(store.setting("inopro_gateway_template"))
-        template_row = QHBoxLayout()
-        template_row.addWidget(self.template)
-        template_browse = QPushButton("选择工程")
-        template_browse.clicked.connect(self.choose_template)
-        template_row.addWidget(template_browse)
-        form.addRow("AM521 连接模板", template_row)
-        self.template.setPlaceholderText("仅用于建立连接，不作为版本依据")
-        self.username, self.password = QLineEdit(), QLineEdit()
-        self.username.setPlaceholderText("可选；留空时不发起登录")
-        self.password.setEchoMode(QLineEdit.EchoMode.Password)
-        self.password.setPlaceholderText("仅本次使用，不保存到配置或日志")
-        form.addRow("PLC 用户名", self.username)
-        form.addRow("PLC 密码", self.password)
+        if not self.operator.text().strip():
+            self.operator.setPlaceholderText("可在系统设置中保存默认操作人")
+            form.addRow("操作人", self.operator)
+        else:
+            self.operator.hide()
+            form.addRow("操作人", QLabel(self.operator.text()))
         layout.addLayout(form)
-        self.confirm = QCheckBox(f"已核对 CPE {device['ip']}:1217 / 节点 0000，允许只读采集程序")
-        layout.addWidget(self.confirm)
+        layout.addWidget(self.note)
+        self.auth = QCheckBox("需要 PLC 账号认证")
+        self.username, self.password = QLineEdit(), QLineEdit()
+        self.password.setEchoMode(QLineEdit.EchoMode.Password)
+        self.password.setPlaceholderText("仅本次使用，不保存")
+        self.confirm = QCheckBox(f"已核对 CPE {device['ip']}:1217 / 节点 0000，允许只读上载")
+        if self.real:
+            layout.addWidget(self.auth)
+            credentials = QFormLayout()
+            credentials.addRow("用户名", self.username)
+            credentials.addRow("密码", self.password)
+            layout.addLayout(credentials)
+
+            def toggle(enabled):
+                for field in (self.username, self.password):
+                    credentials.setRowVisible(field, enabled)
+                    if not enabled:
+                        field.clear()
+                self.adjustSize()
+
+            self.auth.toggled.connect(toggle)
+            toggle(False)
+            layout.addWidget(self.confirm)
         self.destination = QLabel("备份保存位置：" + str(store.root / "program-backups"))
         self.destination.setWordWrap(True)
         layout.addWidget(self.destination)
@@ -93,42 +92,20 @@ class UploadDialog(QDialog):
         box.accepted.connect(self.accept)
         box.rejected.connect(self.reject)
         layout.addWidget(box)
-        self.environment.currentIndexChanged.connect(self.update_environment)
-        self.update_environment()
+        self.adjustSize()
 
     def update_note(self):
         self.note.setText(
-            "读取当前应用标识和程序文件，核对一致后归档程序镜像。"
-            "连接模板仅用于通信；上载不会读取 PLC版本 变量。程序镜像不是可编辑工程。"
+            "保存程序镜像，上载不会读取 PLC版本 变量。"
             if self.kind.currentData() == "current"
             else "读取 PLC 中已有历史备份到本地；历史备份不会更新车辆当前版本，也不代表当前运行程序。"
         )
-
-    def choose_tool(self):
-        path, _ = QFileDialog.getOpenFileName(
-            self, "选择 InoProShop.exe", self.tool.text(), "InoProShop (InoProShop.exe)"
-        )
-        if path:
-            self.tool.setText(path)
-
-    def choose_template(self):
-        path, _ = QFileDialog.getOpenFileName(
-            self, "选择 AM521 连接模板", self.template.text(), "工程 (*.project)"
-        )
-        if path:
-            self.template.setText(path)
-
-    def update_environment(self):
-        real = self.environment.currentData() == "production_readonly"
-        for widget in (self.tool, self.template, self.username, self.password, self.confirm):
-            widget.setEnabled(real)
-        self.confirm.setChecked(False)
 
     def accept(self):
         if self.started:
             return
         try:
-            real = self.environment.currentData() == "production_readonly"
+            real = self.real
             if self.device["model"] != "AM521":
                 raise ValueError("仅支持 AM521")
             if not self.operator.text().strip():
@@ -138,22 +115,21 @@ class UploadDialog(QDialog):
             if real:
                 if not self.confirm.isChecked():
                     raise ValueError("请先核对 CPE IP 和节点并确认允许只读上载")
-                if self.password.text() and not self.username.text().strip():
-                    raise ValueError("使用密码时请填写 PLC 用户名")
-                # 文件指纹校验在后台进程执行；界面只检查目录是否填写。
-                if not self.tool.text().strip():
-                    raise ValueError("请选择本机 InoProShop.exe")
-                if not self.template.text().strip():
-                    raise ValueError("请选择 AM521 连接模板工程")
-                self.store.set_setting("inopro_ide_path", self.tool.text().strip())
-                self.store.set_setting("inopro_gateway_template", self.template.text().strip())
+                if self.auth.isChecked() and not self.username.text().strip():
+                    raise ValueError("请填写 PLC 用户名")
+                if (
+                    not self.store.setting("inopro_ide_path", DEFAULT_IDE).strip()
+                    or not self.store.setting("inopro_gateway_template").strip()
+                ):
+                    raise ValueError("请在系统设置中配置 InoProShop 路径和 AM521 连接模板")
+            auth = real and self.auth.isChecked()
             self.on_start(
-                self.environment.currentData(),
+                self.environment,
                 self.kind.currentData(),
                 self.operator.text(),
                 {
-                    "username": self.username.text() if real else "",
-                    "password": self.password.text() if real else "",
+                    "username": self.username.text() if auth else "",
+                    "password": self.password.text() if auth else "",
                 },
             )
         except Exception as exc:
@@ -165,10 +141,11 @@ class UploadDialog(QDialog):
 
 
 class BackupHistoryDialog(QDialog):
-    def __init__(self, store, parent=None, selected=None):
+    def __init__(self, store, parent=None, selected=None, device=None):
         super().__init__(parent)
         self.store, self.selected = store, selected
-        self.setWindowTitle("PLC 镜像标识与历史备份")
+        self.device = device
+        self.setWindowTitle(f"{device['code']} · 程序备份" if device else "PLC 镜像标识与历史备份")
         self.resize(1100, 680)
         layout = QVBoxLayout(self)
         note = QLabel(
@@ -207,7 +184,13 @@ class BackupHistoryDialog(QDialog):
         self.refresh()
 
     def refresh(self):
-        self.rows = self.store.rows("SELECT * FROM program_backups ORDER BY created_at DESC")
+        if self.device:
+            self.rows = self.store.rows(
+                "SELECT * FROM program_backups WHERE device_id=? ORDER BY created_at DESC",
+                (self.device["id"],),
+            )
+        else:
+            self.rows = self.store.rows("SELECT * FROM program_backups ORDER BY created_at DESC")
         states = {
             "queued": "等待",
             "running": "上载中",

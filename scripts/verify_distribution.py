@@ -72,10 +72,25 @@ def main():
         raise RuntimeError("冻结程序的上载镜像后版本被错误修改")
     verified_backup(store, current)
     report["current_program_registration"] = record
-    for name in ("gateway_bootstrap.py", "gateway_upload.py", "offline_build.py"):
+    for name in ("gateway_bootstrap.py", "gateway_upload.py", "offline_build.py", "version_read.py"):
         if not (executable.parent / "_internal/plc_manager/vendor" / name).is_file():
             raise RuntimeError("冻结应用缺少网关只读脚本：" + name)
     report["gateway_scripts_packaged"] = True
+    # 使用不存在的模板阻断厂商进程，验证冻结刷新入口不会回退到模拟运行表。
+    from plc_manager.worker import query_targets
+
+    store.set_setting("inopro_gateway_template", str(root / "不存在的模板.project"))
+    payload = json.dumps({"targets": query_targets(store, [1])[1]}).encode("utf-8")
+    subprocess.run(
+        [str(executable), "--worker", "--data-dir", str(root), "--token", "offline-check", "--query", "1"],
+        input=payload + b"\n",
+        timeout=40,
+        check=True,
+    )
+    checked = store.one("SELECT * FROM devices WHERE id=1")
+    if checked["current_source"] != "plc" or checked["current_version"] or not checked["query_error"]:
+        raise RuntimeError("实机只读查询未正确阻断模拟回退")
+    report["query_rejected_no_template"] = True
     Path("docs/evidence/distribution-v4.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2), "utf-8"
     )

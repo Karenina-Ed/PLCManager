@@ -167,7 +167,7 @@ def test_upload_dialog_defaults_to_mock_and_preserves_failed_input(qtbot, store,
     dialog.show()
     dialog.operator.setText("测试工程师")
     monkeypatch.setattr(QMessageBox, "warning", lambda *args: QMessageBox.StandardButton.Ok)
-    assert dialog.environment.currentData() == "mock"
+    assert dialog.environment == "mock"
     dialog.accept()
     assert dialog.isVisible()
     assert dialog.operator.text() == "测试工程师"
@@ -176,15 +176,17 @@ def test_upload_dialog_defaults_to_mock_and_preserves_failed_input(qtbot, store,
 
 def test_real_upload_requires_target_confirmation(qtbot, store, device, monkeypatch):
     calls = []
+    store.set_setting("upload_environment", "production_readonly")
+    store.set_setting("inopro_gateway_template", "test.project")
     dialog = UploadDialog(store, store.one("SELECT * FROM devices"), lambda *args: calls.append(args))
     qtbot.addWidget(dialog)
     monkeypatch.setattr(QMessageBox, "warning", lambda *args: QMessageBox.StandardButton.Ok)
     dialog.operator.setText("工程师")
-    dialog.environment.setCurrentIndex(1)
+    assert dialog.real and not dialog.auth.isChecked()
     dialog.accept()
     assert not calls
     dialog.confirm.setChecked(True)
-    dialog.template.setText("test.project")
+    dialog.auth.setChecked(True)
     dialog.username.setText("测试用户")
     dialog.password.setText("临时密码")
     dialog.accept()
