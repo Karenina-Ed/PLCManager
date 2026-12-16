@@ -617,8 +617,8 @@ class MainWindow(QMainWindow):
 
     def update_upload_mode(self):
         real = self.store.setting("upload_environment") == "production_readonly"
-        self.upload_badge.setText("上载：实机只读" if real else "上载：模拟")
-        self.upload_button.setText("上载程序（实机只读）" if real else "上载程序（模拟）")
+        self.upload_badge.setText("上载" if real else "上载：模拟")
+        self.upload_button.setText("上载程序" if real else "上载程序（模拟）")
 
     def error(self, message):
         QMessageBox.warning(self, "操作未完成", str(message))
