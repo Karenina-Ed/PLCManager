@@ -8,7 +8,7 @@ import time
 from contextlib import contextmanager
 
 from .adapters import make_adapter
-from .gateway import query_plc_version
+from .gateway import VersionHost, query_plc_version
 from .service import ACTIVE, Service, payload_sha
 from .storage import Store, canonical, event, now
 
@@ -310,7 +310,7 @@ def query_targets(store, ids):
     return targets, hashlib.sha256(canonical(targets).encode("utf-8")).hexdigest()
 
 
-def refresh_versions(store, ids, token, credentials):
+def refresh_versions(store, ids, token, credentials, *, reader=None):
     """按界面确认的台账快照串行读取。失败时不能沿用模拟数据。"""
     with worker_lock(store.root):
         targets, digest = query_targets(store, ids)
@@ -334,9 +334,9 @@ def refresh_versions(store, ids, token, credentials):
                     event(db, None, None, device["code"] + " 有未完成发布任务，跳过查询", "WARN")
                     continue
             try:
-                value = query_plc_version(store, device, credentials, timeout)
+                value = (reader or query_plc_version)(store, device, credentials, timeout)
             except Exception as exc:
-                error = str(exc) or "读取 PLC版本 失败"
+                error = str(exc) or "读取运行工程编号失败"
                 for key in ("username", "password"):
                     if credentials.get(key):
                         error = error.replace(credentials[key], "***")
@@ -351,9 +351,9 @@ def refresh_versions(store, ids, token, credentials):
             else:
                 with store.connect() as db:
                     changed = db.execute(
-                        "UPDATE devices SET current_source='plc',current_version=?,online=1,query_error='',last_query_at=?,updated_at=?"
+                        "UPDATE devices SET current_source='plc',current_version=?,runtime_project=?,online=1,query_error='',last_query_at=?,updated_at=?"
                         + where,
-                        (value, now(), now(), *identity),
+                        (value, value, now(), now(), *identity),
                     ).rowcount
                     if changed:
                         event(db, None, None, f"{device['code']} 在线版本：{value or '未知'}")
@@ -394,7 +394,11 @@ def main(argv=None):
             raise RuntimeError("只读工作进程缺少标准输入")
         credentials = json.loads(raw.decode("utf-8") or "{}")
         if args.query:
-            refresh_versions(store, args.query, args.token, credentials)
+            host = VersionHost()
+            try:
+                refresh_versions(store, args.query, args.token, credentials, reader=host.read)
+            finally:
+                host.close()
         else:
             run_upload(store, args.upload, credentials)
     elif args.batch:

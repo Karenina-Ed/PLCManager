@@ -2,7 +2,6 @@ import pytest
 from PySide6.QtWidgets import QDialog, QMessageBox
 
 from plc_manager import gateway, worker
-from plc_manager.current_program import VERSION_SYMBOL
 from plc_manager.ui.dialogs import QueryDialog
 from plc_manager.ui.window import MainWindow
 
@@ -25,13 +24,14 @@ def test_real_gateway_and_history(monkeypatch, store, device):
                 "model": "AM521-0808TP/TN",
             }
         )
-        receive({"type": "version", "symbol": VERSION_SYMBOL, "value": "'FTOHT-C-V1.01-MLCR-[20261209]'"})
+        receive({"type": "runtime_project", "name": "FTOHT-C-V1.00-MLCR-[20261209]说明"})
         receive({"type": "complete"})
 
     monkeypatch.setattr(gateway, "run_gateway", vendor)
     run(store, device)
     d = store.one("SELECT * FROM devices")
-    assert d["current_version"] == "FTOHT-C-V1.01-MLCR-[20261209]" and d["current_source"] == "plc"
+    assert d["current_version"] == "FTOHT-C-V1.00-MLCR-[20261209]" and d["current_source"] == "plc"
+    assert d["runtime_project"] == "FTOHT-C-V1.00-MLCR-[20261209]"
     assert d["online"] == 1 and d["last_query_at"]
 
     def unavailable(*args, **kwargs):
@@ -70,21 +70,34 @@ def test_failure_never_reuses_simulation(monkeypatch, store, service, device):
         worker.refresh_versions(store, ids, "C", {"targets": "changed"})
 
 
-@pytest.mark.parametrize("raw", ["V1.2", "123", "'异常$FF'", "'断裂", "'x\n'"])
-def test_reject_non_iec_string(raw):
+@pytest.mark.parametrize("raw", ["", "说明", "文件名.project", "V1-[123]", "错误 FTOHT-[20261209]"])
+def test_reject_missing_project_number(raw):
     with pytest.raises(ValueError):
-        gateway.parse_version_literal(raw)
+        gateway.project_number(raw)
 
 
-def test_query_needs_confirmation_and_template(qtbot, store, device, monkeypatch):
+def test_query_confirms_without_template_selection(qtbot, store, device, monkeypatch):
     w = MainWindow(store)
     qtbot.addWidget(w)
     monkeypatch.setattr(QMessageBox, "warning", lambda *a: None)
     monkeypatch.setattr(w, "start_worker", lambda *a: pytest.fail("取消时禁止连接"))
-    w.query_devices()
-    assert w.nav.currentRow() == 5
-    store.set_setting("inopro_gateway_template", "demo.project")
+    assert not hasattr(w, "template")
     monkeypatch.setattr(QueryDialog, "exec", lambda self: QDialog.DialogCode.Rejected)
     w.query_devices()
     assert w.add_button.objectName() == "addDevice"
     assert "QMenu::item:selected" in w.styleSheet()
+
+
+def test_auto_connection_only_uses_verified_repository_project(store):
+    path = store.root / "versions" / "sample" / "source.project"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"sample")
+    with store.connect() as db:
+        db.execute(
+            "INSERT INTO versions(id,name,notes,author,created_at,source_path,source_sha,git_commit,"
+            "mock_only,plc_model) VALUES ('a','v','说明','作者','2026',?,?,'',0,'AM521')",
+            (str(path.relative_to(store.root)), gateway.sha256(path)),
+        )
+    assert gateway.connection_project(store) == str(path)
+    path.write_bytes(b"changed")
+    assert not gateway.connection_project(store)

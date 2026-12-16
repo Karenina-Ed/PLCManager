@@ -47,9 +47,6 @@ def validate_current_program(runtime, files, folder, *, simulated=False):
     }
 
 
-VERSION_SYMBOL = "GVL_系统.PLC版本"
-
-
 def version_status(device, archived, target=""):
     if device["online"] == 0:
         return "设备离线"

@@ -41,10 +41,10 @@ from .. import __version__
 from ..backups import create_upload
 from ..current_program import version_status
 from ..demo import seed
-from ..gateway import DEFAULT_IDE, build_project
+from ..gateway import DEFAULT_IDE, VersionHost, build_project
 from ..project_parser import ProjectParser
 from ..service import Service
-from ..worker import query_targets, recover
+from ..worker import query_targets, recover, refresh_versions
 from .backups import BackupHistoryDialog, UploadDialog
 from .batch_devices import BatchDeviceDialog
 from .dialogs import DeviceDialog, FileField, PlanDialog, QueryDialog, ReasonDialog, VersionDialog
@@ -72,6 +72,29 @@ STATES = {
 
 def local_time(value):
     return datetime.fromisoformat(value).astimezone().strftime("%Y-%m-%d %H:%M:%S") if value else "—"
+
+
+class VersionQuery(QThread):
+    """沿用窗口的任务轮询和取消机制，厂商进程由窗口单独持有。"""
+
+    def __init__(self, store, ids, token, credentials, host):
+        super().__init__()
+        self.store, self.ids, self.token = store, ids, token
+        self.credentials, self.host = credentials, host
+        self.returncode = 0
+        self.error_message = ""
+
+    def run(self):
+        try:
+            refresh_versions(self.store, self.ids, self.token, self.credentials, reader=self.host.read)
+        except Exception as exc:
+            self.error_message = str(exc)
+            self.returncode = 1
+        finally:
+            self.credentials.clear()
+
+    def poll(self):
+        return self.returncode if self.isFinished() else None
 
 
 class Job(QThread):
@@ -174,6 +197,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.store, self.service = store, Service(store)
         self.jobs, self.processes = [], []
+        self.version_host = VersionHost()
         self.active_batch = None
         self.setWindowTitle("PLC Manager · AM521")
         self.resize(1440, 900)
@@ -260,7 +284,7 @@ class MainWindow(QMainWindow):
         self.recent.doubleClicked.connect(lambda: self.nav.setCurrentRow(4))
 
     def build_devices(self):
-        layout = self.page("设备管理", "刷新版本将只读连接所选 PLC，未选择时查询全部。批量下载仍为模拟。")
+        layout = self.page("设备管理", "刷新版本将读取所选 PLC 的运行工程编号作为当前版本，未选择时查询全部。批量下载仍为模拟。")
         self.device_cards = cards(layout, ["设备总数", "实机在线", "实机离线", "版本不一致"])
         actions = QHBoxLayout()
         self.add_button = QPushButton("添加设备")
@@ -344,7 +368,7 @@ class MainWindow(QMainWindow):
             self.devices.setColumnWidth(column, width)
         for col in (2, 3, 5, 10, 11, 12):
             self.devices.hideColumn(col)
-        self.devices.setColumnWidth(4, 250)
+        self.devices.setColumnWidth(4, 290)
         self.devices.setColumnWidth(9, 155)
         self.devices.itemDoubleClicked.connect(self.edit_device)
         self.devices.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -563,11 +587,7 @@ class MainWindow(QMainWindow):
         self.ide = ide.path
         self.ide.setText(self.store.setting("inopro_ide_path", DEFAULT_IDE))
         form.addRow("InoProShop 路径", ide)
-        template = FileField("选择 AM521 连接模板", "工程 (*.project)")
-        self.template = template.path
-        self.template.setText(self.store.setting("inopro_gateway_template"))
-        self.template.setPlaceholderText("版本查询和只读上载共用一个 .project 工程，原件不会被修改")
-        form.addRow("AM521 连接模板", template)
+        form.addRow("AM521 连接", label("普通刷新直接读取运行工程编号，账号认证和上载使用工程副本"))
         form.addRow("只读网关", label("使用设备 CPE IP，固定端口 1217、节点 0000"))
         self.update_upload_mode()
         path = QLineEdit(str(self.store.root))
@@ -934,7 +954,7 @@ class MainWindow(QMainWindow):
             if process.returncode:
                 recover(self.store)
                 self.statusBar().showMessage(
-                    "版本查询未完成，请检查设备清单及 worker-output.log"
+                    "版本查询未完成，" + getattr(process, "error_message", "请检查设备清单和工作进程状态")
                     if was_query
                     else "工作进程异常结束，已保留隔离；请检查批次日志与 worker-output.log"
                 )
@@ -955,6 +975,11 @@ class MainWindow(QMainWindow):
     def start_worker(self, args, input_data=None):
         if any(process.poll() is None for process in self.processes):
             raise ValueError("已有工作进程正在执行，请等待其完成")
+        if args[:1] == ["--token"] and args[2:3] == ["--query"]:
+            task = VersionQuery(self.store, list(map(int, args[3:])), args[1], input_data, self.version_host)
+            task.start()
+            self.processes.append(task)
+            return
         command = (
             [sys.executable, "--worker"]
             if getattr(sys, "frozen", False)
@@ -1110,10 +1135,6 @@ class MainWindow(QMainWindow):
             self.error("请先添加设备")
             return
 
-        if not self.store.setting("inopro_gateway_template").strip():
-            self.nav.setCurrentRow(5)
-            self.template.setFocus()
-            return self.error("首次刷新请在系统设置选择 AM521 连接模板并保存")
         targets, digest = query_targets(self.store, ids)
         dialog = QueryDialog(targets, not selected, self)
         if dialog.exec() != QDialog.DialogCode.Accepted:
@@ -1353,12 +1374,9 @@ class MainWindow(QMainWindow):
             self.guarded(save)
 
     def save_settings(self):
-        if self.upload_mode.currentIndex() and (
-            not self.ide.text().strip() or not self.template.text().strip()
-        ):
-            return self.error("实机只读上载需要配置 InoProShop 路径和 AM521 连接模板")
+        if self.upload_mode.currentIndex() and not self.ide.text().strip():
+            return self.error("实机只读上载需要 InoProShop 路径")
         self.store.set_setting("inopro_ide_path", self.ide.text().strip() or DEFAULT_IDE)
-        self.store.set_setting("inopro_gateway_template", self.template.text().strip())
         self.store.set_setting("upload_environment", self.upload_mode.currentData())
         self.store.set_setting("debug", str(int(self.debug.isChecked())))
         self.update_upload_mode()
@@ -1380,4 +1398,5 @@ class MainWindow(QMainWindow):
             self.error("工作尚未结束。请暂停后续任务并等待当前任务安全结束，再关闭窗口。")
         else:
             self.timer.stop()
+            self.version_host.close()
             event.accept()

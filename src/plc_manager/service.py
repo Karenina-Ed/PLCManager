@@ -228,7 +228,7 @@ class Service:
                 if any(value[key] != old[key] for key in ("ip", "model", "code")):
                     db.execute("UPDATE mock_runtime SET version='' WHERE device_id=?", (device_id,))
                     db.execute(
-                        "UPDATE devices SET current_version='',current_source='mock',current_observation='',current_fingerprint='',last_query_at='',query_error='',target_version='',online=NULL WHERE id=?",
+                        "UPDATE devices SET current_version='',current_source='mock',current_observation='',current_fingerprint='',runtime_project='',last_query_at='',query_error='',target_version='',online=NULL WHERE id=?",
                         (device_id,),
                     )
                 # 模拟器允许空闲时设置参数；这不是实际 PLC 的参数写入接口。

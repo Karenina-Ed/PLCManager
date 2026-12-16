@@ -3,14 +3,16 @@
 import ipaddress
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
 import time
+import uuid
 from pathlib import Path
 
-from .current_program import VERSION_SYMBOL
-from .service import sha256
+from .project_parser import ProjectParser, sha256
+from .storage import event
 
 DEFAULT_IDE = r"C:\Inovance Control\InoProShop\CODESYS\Common\InoProShop.exe"
 IDE_SHA = "e44173fe6f3a06718a4e48840777507852cc38ac4f5f0eb3dfb6d66f62bc1582"
@@ -35,11 +37,30 @@ def validate_install(executable):
     return executable
 
 
-def run_gateway(root, executable, request, on_event, timeout=900):
-    version_read = request.get("mode") == "read_version"
-    if request.get("mode") not in ("upload", "read_version") or request.get("route") != ROUTE:
-        raise ValueError("仅允许已验证网关通道的只读上载")
-    address = ipaddress.IPv4Address(request["ip"])
+def connection_project(store):
+    """复用已配置工程或本机已校验的 AM521 归档，禁止扫描用户目录。"""
+    configured = Path(store.setting("inopro_gateway_template").strip())
+    if configured.suffix.lower() == ".project" and configured.is_file():
+        return str(configured)
+    root = (store.root / "versions").resolve()
+    for row in store.rows(
+        "SELECT source_path,source_sha,plc_model FROM versions WHERE mock_only=0 AND plc_model IN ('AM521','') "
+        "ORDER BY created_at DESC,id"
+    ):
+        path = (store.root / row["source_path"]).resolve()
+        if path.is_relative_to(root) and path.suffix.lower() == ".project" and path.is_file():
+            try:
+                if sha256(path) != row["source_sha"]:
+                    continue
+                if row["plc_model"] == "AM521" or ProjectParser().extract_plc_model(path) == "AM521":
+                    return str(path)
+            except (ValueError, OSError):
+                continue
+    return ""
+
+
+def check_cpe(ip):
+    address = ipaddress.IPv4Address(ip)
     if (
         address.is_multicast
         or address.is_unspecified
@@ -47,14 +68,21 @@ def run_gateway(root, executable, request, on_event, timeout=900):
         or str(address) == "255.255.255.255"
     ):
         raise ValueError("CPE 地址无效")
+
+
+def run_gateway(root, executable, request, on_event, timeout=900):
+    version_read = request.get("mode") == "read_version"
+    if request.get("mode") not in ("upload", "read_version") or request.get("route") != ROUTE:
+        raise ValueError("仅允许已验证网关通道的只读上载")
+    check_cpe(request["ip"])
     if version_read and request.get("kind") != "version":
-        raise ValueError("仅允许读取 PLC版本")
+        raise ValueError("仅允许读取运行工程编号")
     if not version_read and request["kind"] not in ("current", "download", "online"):
         raise ValueError("网关通道不支持此读取类型")
     executable = validate_install(executable)
     template = Path(request.get("template", ""))
     if not template.is_file() or template.suffix.lower() != ".project":
-        raise ValueError("请选择本机已验证的 AM521 .project 工程作为连接模板")
+        raise ValueError("本机没有可用的 AM521 连接工程，版本仓库中也未找到已校验的 AM521 归档")
     folder = Path(request["output"]).resolve()
     base = Path(root).resolve() / ("version-queries" if version_read else "program-backups")
     if not folder.is_relative_to(base):
@@ -187,7 +215,7 @@ def check_build(report, code):
 
 
 def query_plc_version(store, device, credentials, timeout):
-    """仅接受本次已核对 AM521 身份、完整结束的网关变量回读。"""
+    """仅接受本次已核对 AM521 身份、完整结束的网关工程编号回读。"""
     if device["model"] != "AM521":
         raise ValueError("只支持 AM521")
     parent = store.root / "version-queries"
@@ -195,9 +223,15 @@ def query_plc_version(store, device, credentials, timeout):
     responses = []
     identified = False
     offline = False
+    stage = "准备网关"
 
     def receive(data):
-        nonlocal identified, offline
+        nonlocal identified, offline, stage
+        if data["type"] == "query_stage":
+            stage = data["name"]
+            with store.connect() as db:
+                event(db, None, None, f"{device['code']} · 版本查询 · {stage}")
+            return
         if data["type"] == "offline":
             offline = True
         if data["type"] == "identity":
@@ -209,10 +243,10 @@ def query_plc_version(store, device, credentials, timeout):
             ):
                 raise ValueError("PLC 身份或网关目标不匹配")
             identified = True
-        elif data["type"] == "version":
-            if not identified or data.get("symbol") != VERSION_SYMBOL:
-                raise ValueError("响应缺少设备身份或版本符号不一致")
-            responses.append(data.get("value"))
+        elif data["type"] == "runtime_project":
+            if not identified:
+                raise ValueError("读取工程编号前未核对 PLC 身份")
+            responses.append(data.get("name"))
 
     with tempfile.TemporaryDirectory(dir=parent) as work:
         request = {
@@ -220,7 +254,7 @@ def query_plc_version(store, device, credentials, timeout):
             "kind": "version",
             "route": ROUTE,
             "ip": device["ip"],
-            "template": store.setting("inopro_gateway_template"),
+            "template": connection_project(store),
             "output": work,
             "username": credentials.get("username", ""),
             "password": credentials.get("password", ""),
@@ -229,20 +263,105 @@ def query_plc_version(store, device, credentials, timeout):
             run_gateway(
                 store.root, store.setting("inopro_ide_path", DEFAULT_IDE), request, receive, timeout=timeout
             )
-        except RuntimeError as exc:
+        except (RuntimeError, TimeoutError, ValueError, OSError) as exc:
             if offline:
-                raise ConnectionError("设备未连接") from exc
-            raise
+                raise ConnectionError("网关连接：设备未连接") from exc
+            if isinstance(exc, TimeoutError):
+                raise TimeoutError(f"{stage}：{exc}") from exc
+            raise RuntimeError(f"{stage}：{exc}") from exc
     if len(responses) != 1 or not isinstance(responses[0], str):
-        raise ValueError("未收到唯一的 PLC 版本字符串")
-    return parse_version_literal(responses[0])
+        raise ValueError("未收到唯一的运行工程名")
+    return project_number(responses[0])
 
 
-def parse_version_literal(raw):
-    # read_value 通过厂商 IEC 转换器返回 STRING 字面量，拒绝未识别的转义或诊断文本。
-    if len(raw) < 2 or raw[0] != "'" or raw[-1] != "'":
-        raise ValueError("PLC版本未返回 IEC STRING 字面量")
-    value = raw[1:-1]
-    if len(value) > 255 or not value.isprintable() or any(c in value for c in ("'", "$", "�")):
-        raise ValueError("PLC版本格式或编码异常")
-    return value.strip()
+def project_number(name):
+    # 中文说明可能被厂商错误解码，仅保留截至日期右括号的编号。
+    match = re.match(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}\[\d{8}\]", name.strip(), re.ASCII)
+    if not match:
+        raise ValueError("运行工程名缺少可识别的工程编号（应包含 [年月日] 八位日期）")
+    return match.group()
+
+
+class VersionHost:
+    """复用厂商消息循环，每次查询新建设备连接，不缓存版本。"""
+
+    def __init__(self):
+        self.process = self.folder = self.executable = None
+
+    def close(self):
+        process, self.process = self.process, None
+        try:
+            if process is not None:
+                try:
+                    process.stdin.close()
+                except OSError:
+                    pass
+                try:
+                    process.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    # 仅限本对象启动的只读子进程。
+                    process.kill()
+                    process.wait()
+        finally:
+            if self.folder:
+                self.folder.cleanup()
+                self.folder = None
+
+    def _start(self, executable):
+        self.close()
+        exe = validate_install(executable)
+        self.executable = executable
+        self.folder = tempfile.TemporaryDirectory(prefix="PLCManager-version-", ignore_cleanup_errors=True)
+        script = Path(__file__).parent / "vendor/version_host.py"
+        startup = subprocess.STARTUPINFO()
+        startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        startup.wShowWindow = 0
+        self.process = subprocess.Popen(
+            f'"{exe}" --profile="InoProShop(V1.9.1.6)" --runscript="{script}"',
+            cwd=self.folder.name,
+            env=dict(os.environ, PLC_MANAGER_RESULTS=self.folder.name),
+            startupinfo=startup,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+    def read(self, store, device, credentials, timeout):
+        if credentials.get("username") or credentials.get("password"):
+            # 带凭据的连接保持单次隔离，常驻进程不接收密码。
+            self.close()
+            return query_plc_version(store, device, credentials, timeout)
+        ip = device["ip"]
+        if device["model"] != "AM521":
+            raise ValueError("只支持 AM521")
+        check_cpe(ip)
+        executable = store.setting("inopro_ide_path", DEFAULT_IDE)
+        deadline = time.monotonic() + timeout
+        key = uuid.uuid4().hex
+        try:
+            if not self.process or self.process.poll() is not None or self.executable != executable:
+                self._start(executable)
+            folder = Path(self.folder.name)
+            response = folder / (key + ".json")
+            self.process.stdin.write(f"{key} {ip}\n".encode("ascii"))
+            self.process.stdin.flush()
+            while not response.is_file():
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("读取运行工程编号超时")
+                if self.process.poll() is not None:
+                    fatal = folder / "fatal.txt"
+                    if fatal.is_file():
+                        raise RuntimeError(fatal.read_text("utf-8-sig"))
+                    raise RuntimeError("版本读取进程提前结束")
+                time.sleep(0.05)
+            result = json.loads(response.read_text("utf-8-sig"))
+            response.unlink()
+            if result.get("key") != key or result.get("ip") != ip:
+                raise ValueError("版本响应与本次查询目标不符")
+            if "error" in result:
+                raise RuntimeError(result["error"])
+            name = result["name"]
+        except Exception:
+            self.close()
+            raise
+        return project_number(name)

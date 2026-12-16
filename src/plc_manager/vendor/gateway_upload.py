@@ -8,7 +8,7 @@ import uuid
 
 import clr
 clr.AddReference("System.Windows.Forms")
-from System import Environment, String, Guid, Array, Object
+from System import Environment, String
 from System.Diagnostics import Stopwatch
 from System.IO import FileStream, FileMode, FileAccess
 from System.Reflection import BindingFlags
@@ -97,18 +97,12 @@ def digest(path):
     return value.hexdigest()
 
 
-def runtime_snapshot():
-    methods = [m for m in raw.GetType().GetMethods() if m.Name == 'ReadApplicationList'
-               and len(m.GetParameters()) == 2 and all(p.IsOut for p in m.GetParameters())]
-    args = Array[Object]([None, None])
-    methods[0].Invoke(raw, args)
-    if list(args[0]) != ['Application']:
-        raise ValueError('当前仅支持已验证的单个 Application 应用，未登记版本')
-    code, data = clr.Reference[Guid](), clr.Reference[Guid]()
-    if not raw.ReadApplicationCheckSum('Application', code, data) or code.Value == Guid.Empty or data.Value == Guid.Empty:
-        raise ValueError('无法读取当前运行程序校验标识，未登记版本')
-    return {'application': 'Application', 'state': str(args[1][0]),
-            'code_guid': str(code.Value), 'data_guid': str(data.Value)}
+execfile(os.path.join(os.path.dirname(__file__), "runtime_info.py"))
+
+
+def query_stage(name):
+    if reading_version:
+        emit("query_stage", name=name)
 
 
 connection, created_gateway = None, None
@@ -120,9 +114,10 @@ try:
     roots = {"current": "PlcLogic/Application", "download": "Application_bak_download", "online": "Application_bak_online"}
     reading_version = request["mode"] == "read_version"
     if reading_version and request["kind"] != "version":
-        raise ValueError(u"变量查询请求无效")
+        raise ValueError(u"工程编号查询请求无效")
     if not reading_version:
         backup_root = roots[request["kind"]]
+    query_stage(u"打开工程")
     project = projects.open(request["template"])
     emit("message", message=u"已打开临时连接模板")
     devices = [x for x in project.get_children() if getattr(x, "is_device", False)]
@@ -143,9 +138,7 @@ try:
     config = device.get_device_communication_settings()
     if config.device_address != "0000" or config.gateway_guid != gateway.guid:
         raise ValueError("临时工程连接参数未生效")
-    if reading_version:
-        execfile(os.path.join(os.path.dirname(__file__), "version_read.py"))
-        prepared = prepare_version_reader(project, online, os.path.dirname(request["template"]))
+    query_stage(u"网关连接")
     if username:
         online.set_specific_credentials(device, username, password)
     emit("message", message=u"通过 CPE %s:1217 连接节点 0000" % request["ip"])
@@ -154,6 +147,7 @@ try:
     if not connection.connected:
         emit("offline")
         raise ValueError("网关设备连接未完成")
+    query_stage(u"设备身份核对")
     raw = connection.GetType().GetField("OnlineDevice", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(connection)
     device_name, vendor_name, node_name = clr.Reference[String](), clr.Reference[String](), clr.Reference[String]()
     target_id = raw.GetTargetIdent(device_name, vendor_name, node_name)
@@ -168,12 +162,9 @@ try:
          cpe_ip=request["ip"], node="0000", device_id=str(target_id.Id), version=str(target_id.Version),
          vendor=str(vendor_name.Value), node_name=str(node_name.Value))
     if reading_version:
-        before = runtime_snapshot()
-        value = read_version(*prepared)
-        after = runtime_snapshot()
-        if before != after:
-            raise ValueError(u"读取期间应用或运行状态发生变化，丢弃本次结果")
-        emit("version", symbol=VERSION_SYMBOL, value=value)
+        execfile(os.path.join(os.path.dirname(__file__), "version_read.py"))
+        name = stable_project_name(runtime_snapshot, read_project_name, query_stage)
+        emit("runtime_project", name=name)
     else:
         emit("backups", root=backup_root, verification="double-read-sha256")
         snapshots, files = {}, []

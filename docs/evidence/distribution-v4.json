@@ -13,13 +13,13 @@
   "worker_tasks": 3,
   "worker_status": "succeeded",
   "vendor_network_access": false,
-  "upload_archive": "I:\\PLCManager\\tmp\\verify-online1\\program-backups\\f681e126aac74c03bf5695f2565baf97\\program.plcbackup.zip",
+  "upload_archive": "I:\\PLCManager\\tmp\\verify-gateway-host\\program-backups\\9318b78118aa4db78baa0107f92e3de6\\program.plcbackup.zip",
   "upload_status": "succeeded",
   "current_program_registration": {
     "current_version": "1.1.0",
     "current_source": "mock",
-    "current_observation": "9d4e354fd50d4c81859a05870069d700"
+    "current_observation": "fad3b6a37c6d43d2b08cf60aeabc2f96"
   },
   "gateway_scripts_packaged": true,
-  "query_rejected_no_template": true
+  "query_rejected_no_ide": true
 }

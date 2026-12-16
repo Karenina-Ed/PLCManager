@@ -77,13 +77,11 @@ def test_upload_settings_and_credentials(qtbot, store, device, monkeypatch):
     errors = []
     monkeypatch.setattr(QMessageBox, "warning", lambda p, t, message: errors.append(message))
     win.upload_mode.setCurrentIndex(1)
-    win.save_settings()
-    assert errors and store.setting("upload_environment", "mock") == "mock"
+    assert not hasattr(win, "template")
     win.operator.setText("测试人员")
-    win.template.setText("连接用.project")
     win.save_settings()
     assert "实机只读" in win.upload_button.text()
-    assert store.setting("inopro_gateway_template") == "连接用.project"
+    assert not errors
     calls = []
     dialog = UploadDialog(store, store.one("SELECT * FROM devices"), lambda *args: calls.append(args))
     qtbot.addWidget(dialog)

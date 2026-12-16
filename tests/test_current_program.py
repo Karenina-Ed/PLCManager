@@ -156,7 +156,7 @@ def test_current_program_default_and_history_are_clear(qtbot, store, device):
     dialog = UploadDialog(store, store.one("SELECT * FROM devices"), lambda *args: None)
     qtbot.addWidget(dialog)
     assert dialog.kind.currentData() == "current"
-    assert "上载不会读取 PLC版本" in dialog.note.text()
+    assert "上载不会更新当前版本" in dialog.note.text()
     dialog.kind.setCurrentIndex(1)
     assert "不会更新" in dialog.note.text()
     task = create_upload(store, device, "production_readonly", "current", "工程师")

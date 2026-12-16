@@ -100,6 +100,7 @@ class Store:
                 ("current_source", "mock"),
                 ("current_observation", ""),
                 ("current_fingerprint", ""),
+                ("runtime_project", ""),
             ):
                 if name not in columns:
                     db.execute(f"ALTER TABLE devices ADD COLUMN {name} TEXT NOT NULL DEFAULT '{default}'")

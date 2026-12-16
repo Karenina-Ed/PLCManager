@@ -96,7 +96,7 @@ class UploadDialog(QDialog):
 
     def update_note(self):
         self.note.setText(
-            "保存程序镜像，上载不会读取 PLC版本 变量。"
+            "保存程序镜像，上载不会更新当前版本。"
             if self.kind.currentData() == "current"
             else "读取 PLC 中已有历史备份到本地；历史备份不会更新车辆当前版本，也不代表当前运行程序。"
         )
@@ -117,11 +117,8 @@ class UploadDialog(QDialog):
                     raise ValueError("请先核对 CPE IP 和节点并确认允许只读上载")
                 if self.auth.isChecked() and not self.username.text().strip():
                     raise ValueError("请填写 PLC 用户名")
-                if (
-                    not self.store.setting("inopro_ide_path", DEFAULT_IDE).strip()
-                    or not self.store.setting("inopro_gateway_template").strip()
-                ):
-                    raise ValueError("请在系统设置中配置 InoProShop 路径和 AM521 连接模板")
+                if not self.store.setting("inopro_ide_path", DEFAULT_IDE).strip():
+                    raise ValueError("请在系统设置中配置 InoProShop 路径")
             auth = real and self.auth.isChecked()
             self.on_start(
                 self.environment,

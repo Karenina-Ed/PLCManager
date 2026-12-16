@@ -11,7 +11,7 @@ import zlib
 from pathlib import Path
 
 from .current_program import validate_current_program
-from .gateway import DEFAULT_IDE, PLUGIN_SHA, ROUTE, run_gateway
+from .gateway import DEFAULT_IDE, PLUGIN_SHA, ROUTE, connection_project, run_gateway
 from .service import ensure_idle, sha256
 from .storage import canonical, now
 
@@ -305,7 +305,7 @@ def run_upload(store, identity, credentials=None, *, vendor_runner=None):
                         "kind": task["kind"],
                         "output": str(folder),
                         "route": route,
-                        "template": store.setting("inopro_gateway_template"),
+                        "template": connection_project(store),
                         "username": (credentials or {}).get("username", ""),
                         "password": (credentials or {}).get("password", ""),
                     },

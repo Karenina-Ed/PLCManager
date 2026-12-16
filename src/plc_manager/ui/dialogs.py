@@ -262,7 +262,7 @@ class QueryDialog(QDialog):
         self.setMinimumWidth(480)
         layout = QVBoxLayout(self)
         scope = "全部设备，包含筛选隐藏项" if all_devices else "选中设备"
-        layout.addWidget(QLabel(f"{scope} · {len(targets)} 台 · 读取 GVL_系统.PLC版本"))
+        layout.addWidget(QLabel(f"{scope} · {len(targets)} 台 · 读取 PLC 运行工程编号作为当前版本"))
         listing = QTextEdit()
         listing.setReadOnly(True)
         listing.setPlainText("\n".join(f"{d['code']}    {d['ip']}    {d['model']}" for d in targets))
